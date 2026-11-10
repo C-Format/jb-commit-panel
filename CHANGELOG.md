@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.14.0
+
+- Log, commits: **Push All up to Here…** opens the Push Commits dialog for the commits of the current branch up to the selected one; the newer ones stay local. A branch new on the remote then tracks it, as with a normal push.
+
 ## 0.13.0
 
 - Log, commits: **Fixup…** and **Squash Into…**. The Commit Changes dialog opens with "fixup! <subject>" / "squash! <subject>"; **Commit and Rebase…** (⌘Enter) commits and opens Interactive Rebase with the new commit already in place, so the changes go into the old commit; plain **Commit** is in the Commit ∨ menu.

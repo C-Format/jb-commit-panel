@@ -336,6 +336,33 @@ async function main() {
       sh(cloneDir, 'push', '-q', 'origin', 'main');
       sh(root, 'commit', '-q', '--amend', '-m', 'push two (amended)');
       await assert.rejects(git.push(root, 'origin', 'refs/heads/main:refs/heads/main', { forceWithLease: true }), /stale info|rejected/);
+
+      // Push All up to Here: a branch new on the remote goes only up to its older commit, then tracks it
+      // (push -u does nothing for a hash as the source).
+      sh(root, 'checkout', '-q', '--no-track', '-b', 'partial', 'origin/main');
+      write(root, 'partial1.txt', '1\n');
+      sh(root, 'add', 'partial1.txt');
+      sh(root, 'commit', '-q', '-m', 'partial one');
+      const partialOne = sh(root, 'rev-parse', 'HEAD').trim();
+      write(root, 'partial2.txt', '2\n');
+      sh(root, 'add', 'partial2.txt');
+      sh(root, 'commit', '-q', '-m', 'partial two');
+      out = await git.outgoing(root, 'partial', 'origin', 'partial', 1000, partialOne);
+      assert.equal(out.isNew, true);
+      assert.equal(out.tip, partialOne);
+      assert.deepEqual(out.commits.map((c) => c.subject), ['partial one']);
+      assert.equal(out.base, sh(root, 'rev-parse', 'origin/main').trim());
+      assert.deepEqual((await git.rangeChanges(root, out.base, out.tip)).map((f) => `${f.kind}:${f.path}`), ['added:partial1.txt']);
+      await git.push(root, 'origin', `${partialOne}:refs/heads/partial`, { setUpstream: true });
+      assert.equal(sh(remoteDir, 'rev-parse', 'partial').trim(), partialOne, 'only up to that commit');
+      assert.equal(await git.upstreamOf(root, 'partial'), null, 'push -u of a hash sets no upstream');
+      await git.setUpstream(root, 'partial', 'origin', 'partial');
+      assert.deepEqual(await git.upstreamOf(root, 'partial'), { remote: 'origin', branch: 'partial' });
+      out = await git.outgoing(root, 'partial', 'origin', 'partial');
+      assert.deepEqual(out.commits.map((c) => c.subject), ['partial two'], 'the rest is still to push');
+      out = await git.outgoing(root, 'partial', 'origin', 'partial', 1000, partialOne);
+      assert.deepEqual(out.commits, [], 'nothing up to a pushed commit');
+      sh(root, 'checkout', '-q', 'main');
     } finally {
       fs.rmSync(remoteDir, { recursive: true, force: true });
       fs.rmSync(cloneDir, { recursive: true, force: true });

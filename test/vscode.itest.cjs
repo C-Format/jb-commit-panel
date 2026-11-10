@@ -140,6 +140,29 @@ exports.run = async () => {
     check('A new branch is pushed and then tracks it', remoteRev('itest-new') === git('rev-parse', 'feat').trim() && upstream === 'origin/itest-new', [remoteRev('itest-new'), upstream]);
     check('Push tags: All pushes the tags', remoteRev('refs/tags/itest-tag') !== '', remoteRev('refs/tags/itest-tag'));
 
+    // Log → Push All up to Here… on a branch the remote doesn't have: only up to that commit, then the
+    // branch tracks the remote one. Not for a commit outside the current branch.
+    git('checkout', '-q', '-b', 'itest-upto');
+    git('commit', '-q', '--allow-empty', '-m', 'itest up to 1');
+    const upTo = git('rev-parse', 'HEAD').trim();
+    git('commit', '-q', '--allow-empty', '-m', 'itest up to 2');
+    const outside = git('commit-tree', 'HEAD^{tree}', '-m', 'itest outside').trim();
+    await vscode.commands.executeCommand('jbCommitPanel.log.pushUpTo', { hash: outside });
+    await sleep(1000);
+    check('Push All up to Here… on a commit outside the current branch opens nothing', pushTabs().length === 0, vscode.window.tabGroups.all.map((g) => g.tabs.map((t) => t.label)));
+    await vscode.commands.executeCommand('jbCommitPanel.log.pushUpTo', { hash: upTo });
+    await sleep(2000);
+    check('Push All up to Here… opens the Push dialog', pushTabs().length === 1, vscode.window.tabGroups.all.map((g) => g.tabs.map((t) => t.label)));
+    await vscode.commands.executeCommand('jbCommitPanel.pushDialog.push', {});
+    await sleep(500);
+    upstream = '';
+    try {
+      upstream = git('rev-parse', '--abbrev-ref', 'itest-upto@{upstream}').trim();
+    } catch { /* none */ }
+    check('Push All up to Here… pushes only up to that commit, then the branch tracks it',
+      remoteRev('itest-upto') === upTo && upstream === 'origin/itest-upto' && pushTabs().length === 0, [remoteRev('itest-upto'), upTo, upstream]);
+    git('checkout', '-q', 'main');
+
     // Show Diff with Working Tree (a branch) and Compare with Local (a commit): the diff window.
     const diffWindow = (title) => vscode.window.tabGroups.all.flatMap((g) => g.tabs.filter((t) => t.label === title).map(() => g.viewColumn));
     fs.writeFileSync(path.join(ws, 'a.txt'), 'changed for the working-tree diff\n');

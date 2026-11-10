@@ -2,7 +2,8 @@
 // files on the right, a diff preview below), where to (the remote and the branch there, both can be
 // changed), Push tags, and Push / Force Push. A modal window above VS Code like the commit dialog.
 // The push itself goes through VS Code's git extension so its sign-in works; a rejected push offers
-// Merge / Rebase and then pushes again, as JetBrains does.
+// Merge / Rebase and then pushes again, as JetBrains does. Push All up to Here… (a commit in the Log)
+// opens the dialog for the current branch only up to that commit.
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 import { revisionDiff } from './diffWindow';
@@ -41,6 +42,8 @@ export interface PushHost {
 interface PushState {
   root: string;
   branch: string;
+  /** Push All up to Here…: the (current) branch goes only up to this commit. */
+  upTo?: string;
   remotes: string[];
   remote: string | null;
   target: string;
@@ -94,8 +97,11 @@ export class PushDialog implements vscode.Disposable {
     },
   };
 
-  /** Push… (⇧⌘K): the dialog for a local branch, the current one by default. */
-  async show(branch?: string): Promise<void> {
+  /**
+   * Push… (⇧⌘K): the dialog for a local branch, the current one by default. Push All up to Here… (`upTo`,
+   * a commit in the Log): the current branch only up to that commit, as in JetBrains.
+   */
+  async show(branch?: string, upTo?: string): Promise<void> {
     const root = this.host.root();
     if (!root) {
       void vscode.window.showInformationMessage('There is no Git repository to push from.');
@@ -105,7 +111,8 @@ export class PushDialog implements vscode.Disposable {
       void vscode.window.showInformationMessage('A push is still running.');
       return;
     }
-    const head = await this.host.git().head(root);
+    const git = this.host.git();
+    const head = await git.head(root);
     const name = branch ?? head.branch;
     if (!name) {
       void vscode.window.showInformationMessage('HEAD is detached: check out a branch to push it.');
@@ -115,7 +122,11 @@ export class PushDialog implements vscode.Disposable {
       void vscode.window.showInformationMessage(`Nothing to push: ${name} has no commits yet.`);
       return;
     }
-    this.state = await this.load(root, name);
+    if (upTo && (name !== head.branch || !(await git.isInHead(root, upTo)))) {
+      void vscode.window.showInformationMessage(`${upTo.slice(0, 8)} is not in the current branch: check out its branch to push up to it.`);
+      return;
+    }
+    this.state = await this.load(root, name, upTo);
     this.changesCache.clear();
     if (this.panel) {
       this.panel.title = this.title();
@@ -201,6 +212,7 @@ export class PushDialog implements vscode.Disposable {
     return {
       repoName: path.basename(s.root),
       branch: s.branch,
+      upTo: s.upTo,
       remotes: s.remotes,
       remote: s.remote,
       target: s.target,
@@ -279,8 +291,11 @@ export class PushDialog implements vscode.Disposable {
 
   // ------------------------------------------------------------ what goes where
 
-  /** The push of `branch`: to `remote`/`target` when given, otherwise to its upstream or a branch of the same name. */
-  private async load(root: string, branch: string, remote?: string | null, target?: string): Promise<PushState> {
+  /**
+   * The push of `branch` (up to the commit `upTo`, or all of it): to `remote`/`target` when given,
+   * otherwise to its upstream or a branch of the same name.
+   */
+  private async load(root: string, branch: string, upTo: string | undefined, remote?: string | null, target?: string): Promise<PushState> {
     const git = this.host.git();
     const [remotes, upstream] = await Promise.all([git.remotes(root), git.upstreamOf(root, branch)]);
     const chosen = remote !== undefined && (remote === null || remotes.includes(remote)) ? remote
@@ -289,6 +304,7 @@ export class PushDialog implements vscode.Disposable {
     const state: PushState = {
       root,
       branch,
+      upTo,
       remotes,
       remote: chosen,
       target: target ?? (upstream && upstream.remote === chosen ? upstream.branch : branch),
@@ -298,7 +314,7 @@ export class PushDialog implements vscode.Disposable {
     if (!chosen) return state;
     try {
       [state.out, state.remoteBranches] = await Promise.all([
-        git.outgoing(root, branch, chosen, state.target, MAX_COMMITS),
+        git.outgoing(root, branch, chosen, state.target, MAX_COMMITS, upTo),
         git.remoteBranches(root, chosen),
       ]);
     } catch (e) {
@@ -310,7 +326,7 @@ export class PushDialog implements vscode.Disposable {
   private async reload(remote: string | null, target: string): Promise<void> {
     const s = this.state;
     if (!s) return;
-    this.state = await this.load(s.root, s.branch, remote, target);
+    this.state = await this.load(s.root, s.branch, s.upTo, remote, target);
     this.changesCache.clear();
     this.sendInfo();
   }
@@ -431,11 +447,12 @@ export class PushDialog implements vscode.Disposable {
     const s = this.state;
     if (!s?.remote || !s.out || this.pushing) return;
     if (opts.force) {
+      const what = s.upTo ? `${s.branch} up to ${s.upTo.slice(0, 8)}` : s.branch;
       const answer = await vscode.window.showWarningMessage(
-        `Force push ${s.branch} to ${s.remote}/${s.target}?`,
+        `Force push ${what} to ${s.remote}/${s.target}?`,
         {
           modal: true,
-          detail: `Commits on ${s.remote}/${s.target} that ${s.branch} doesn't have will be lost for everyone. `
+          detail: `Commits on ${s.remote}/${s.target} that ${what} doesn't have will be lost for everyone. `
             + 'The push is refused if the remote branch changed since the last fetch (--force-with-lease).',
         },
         'Force Push',
@@ -463,8 +480,10 @@ export class PushDialog implements vscode.Disposable {
           ? (await git.annotatedTagsAt(s.root, new Set(out.commits.map((c) => c.hash)))).map((t) => `refs/tags/${t}:refs/tags/${t}`)
           : [];
       await vscode.window.withProgress({ location: vscode.ProgressLocation.Window, title: `Pushing ${s.branch}…` }, async () => {
-        // A branch without an upstream starts tracking what it is pushed to, as in JetBrains.
-        await send(`refs/heads/${s.branch}:refs/heads/${s.target}`, !s.upstream, opts.force);
+        // A branch without an upstream starts tracking what it is pushed to, as in JetBrains. Up to a
+        // commit the source is its hash, and -u does nothing for that: the upstream is set afterwards.
+        await send(`${s.upTo ?? `refs/heads/${s.branch}`}:refs/heads/${s.target}`, !s.upstream && !s.upTo, opts.force);
+        if (s.upTo && !s.upstream) await git.setUpstream(s.root, s.branch, remote, s.target).catch(() => undefined);
         for (const refspec of tags) await send(refspec, false, false);
       });
       const n = out.commits.length;
@@ -494,6 +513,11 @@ export class PushDialog implements vscode.Disposable {
       void vscode.window.showErrorMessage(`Push failed: ${text}`);
       return;
     }
+    if (s.upTo) {
+      // Merging the remote commits in would not put them under that commit: no Merge / Rebase and push again.
+      void vscode.window.showErrorMessage(`Push of ${s.branch} up to ${s.upTo.slice(0, 8)} was rejected: ${where} has commits that it doesn't have. Update ${s.branch} first, then push again.`);
+      return;
+    }
     if ((await this.host.git().head(s.root)).branch !== s.branch) {
       void vscode.window.showErrorMessage(`Push of ${s.branch} was rejected: ${where} has commits that ${s.branch} doesn't have. Check out ${s.branch}, update it and push again.`);
       return;
@@ -505,7 +529,7 @@ export class PushDialog implements vscode.Disposable {
       'Merge', 'Rebase',
     );
     if (!answer || !(await this.update(s, answer === 'Rebase'))) return;
-    const again = await this.load(s.root, s.branch, s.remote, s.target);
+    const again = await this.load(s.root, s.branch, undefined, s.remote, s.target);
     if (again.error || !again.out) {
       void vscode.window.showErrorMessage(`Push failed: ${again.error ?? 'nothing to push'}`);
       return;

@@ -79,6 +79,7 @@ export function activate(ctx: vscode.ExtensionContext): void {
     cmd('jbCommitPanel.log.dropCommits', (c: CommitTarget) => view.actions.dropCommits(c)),
     cmd('jbCommitPanel.log.squashCommits', (c: CommitTarget) => view.actions.squashCommits(c)),
     cmd('jbCommitPanel.log.interactiveRebase', (c: CommitTarget) => view.actions.interactiveRebase(c)),
+    cmd('jbCommitPanel.log.pushUpTo', (c: CommitTarget) => c?.hash && view.pushDialog.show(undefined, c.hash)),
     cmd('jbCommitPanel.log.newBranch', (c: CommitTarget) => c?.hash && view.actions.newBranch(c.hash, c.hash.slice(0, 8))),
     cmd('jbCommitPanel.log.newTag', (c: CommitTarget) => view.actions.newTag(c)),
     cmd('jbCommitPanel.log.goParent', (c: CommitTarget) => c?.hash && view.navigateLog(c.hash, 'parent')),

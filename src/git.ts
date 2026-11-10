@@ -547,13 +547,14 @@ export class Git {
    * What pushing a local branch to `remote`/`target` sends: the commits the remote-tracking branch
    * doesn't have, newest first. For a target the remote doesn't have yet (`isNew`) it is the commits
    * none of the remote's branches have. `base` is where the changes of all of them start from
-   * (null: an empty tree, the commits go down to the first one).
+   * (null: an empty tree, the commits go down to the first one). With `upTo` (Push All up to Here…)
+   * the branch goes only up to that commit.
    */
-  async outgoing(root: string, branch: string, remote: string, target: string, max = 1000): Promise<Outgoing> {
+  async outgoing(root: string, branch: string, remote: string, target: string, max = 1000, upTo?: string): Promise<Outgoing> {
     const verify = (rev: string) => this.text(root, ['rev-parse', '--verify', '--quiet', `${rev}^{commit}`])
       .then((s) => s.trim(), () => '');
-    const tip = await verify(`refs/heads/${branch}`);
-    if (!tip) throw new Error(`${branch} has no commits to push`);
+    const tip = await verify(upTo ?? `refs/heads/${branch}`);
+    if (!tip) throw new Error(upTo ? `${upTo.slice(0, 8)} is not a commit` : `${branch} has no commits to push`);
     const remoteHash = await verify(`refs/remotes/${remote}/${target}`);
     const range = remoteHash ? [`${remoteHash}..${tip}`] : [tip, '--not', `--remotes=${remote}`];
     const commits = parseLog(await this.text(root, [
@@ -585,6 +586,14 @@ export class Git {
       .map((line) => line.split('\0'))
       .filter(([type, peeled, ref]) => type === 'tag' && commits.has(peeled) && ref?.startsWith('refs/tags/'))
       .map(([, , ref]) => ref.slice('refs/tags/'.length));
+  }
+
+  /**
+   * Makes a local branch track `remote`/`target`. `push -u` does it only when the branch is pushed by
+   * name, not up to one of its commits (a hash as the source of the refspec).
+   */
+  async setUpstream(root: string, branch: string, remote: string, target: string): Promise<void> {
+    await this.run(root, ['branch', `--set-upstream-to=refs/remotes/${remote}/${target}`, branch]);
   }
 
   /** `git push` without VS Code's sign-in (when its git extension is not available). */

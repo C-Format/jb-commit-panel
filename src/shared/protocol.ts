@@ -232,6 +232,8 @@ export interface PushInfo {
   /** Repository folder name, for the title. */
   repoName: string;
   branch: string;
+  /** Push All up to Here…: the branch goes only up to this commit. */
+  upTo?: string;
   remotes: string[];
   /** null: the repository has no remote yet ("Define remote"). */
   remote: string | null;

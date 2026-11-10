@@ -42,6 +42,8 @@ Prefer the commit form inside the panel? Turn on **Use non-modal commit interfac
 
 ⇧⌘K, then Enter pushes right away. A branch without an upstream starts tracking the branch it is pushed to. When the remote has commits your branch doesn't, the push is rejected: choose Merge or Rebase, and the push runs again. Push… is also in the context menu of a branch in the Log.
 
+**Push All up to Here…** (right-click a commit of the current branch in the Log) opens the same dialog for the commits up to that one: the newer ones stay local.
+
 ## Log
 
 - Branches on the left: HEAD (Current Branch), Local and Remote, with a "Branch or tag" search. Click a branch to jump to its latest commit, double-click it to see only its history.
@@ -55,7 +57,7 @@ Prefer the commit form inside the panel? Turn on **Use non-modal commit interfac
 
 **Compare with Current Branch** shows the commits of the branch that the current one doesn't have; ⇄ Swap shows the other way round, × ends the comparison. **Show Diff with Working Tree** (a branch) and **Compare with Local** (a commit) open the diff window with every file that differs from your working tree.
 
-**Commit actions** (right-click a commit): Copy Revision Number, Create Patch…, Show Diff, Compare with Local, Cherry-Pick, Checkout Revision, Reset Current Branch to Here…, Revert Commit, Undo Commit…, Edit Commit Message… (F2), Fixup…, Squash Into…, Drop Commit…, Interactively Rebase from Here…, New Branch…, New Tag…, Go to Child Commit, Go to Parent Commit.
+**Commit actions** (right-click a commit): Copy Revision Number, Create Patch…, Show Diff, Compare with Local, Cherry-Pick, Checkout Revision, Reset Current Branch to Here…, Revert Commit, Undo Commit…, Edit Commit Message… (F2), Fixup…, Squash Into…, Drop Commit…, Interactively Rebase from Here…, Push All up to Here…, New Branch…, New Tag…, Go to Child Commit, Go to Parent Commit.
 
 **With several commits selected**: Copy Revision Numbers, Create Patch… (one file, oldest commit first), Show Diff, Cherry-Pick (oldest first), Revert Commits (newest first), Drop Commits… and Squash Commits…. Squash Commits… asks for the message and makes one commit at the place of the oldest selected one; the commits between them stay, after it. A cherry-pick or revert that stops on a conflict goes on with the rest of the commits after Continue.
 

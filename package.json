@@ -2,7 +2,7 @@
   "name": "jb-commit-panel",
   "displayName": "JB Commit Panel",
   "description": "JetBrains-style Git tool window: Local Changes with the diff in the panel, Commit Changes and Push Commits dialogs, Stash, and a Log with the commit graph, branches and filters.",
-  "version": "0.13.0",
+  "version": "0.14.0",
   "publisher": "DrFormat",
   "license": "MIT",
   "icon": "resources/icon.png",
@@ -130,6 +130,7 @@
       { "command": "jbCommitPanel.log.dropCommits", "title": "Drop Commits…" },
       { "command": "jbCommitPanel.log.squashCommits", "title": "Squash Commits…" },
       { "command": "jbCommitPanel.log.interactiveRebase", "title": "Interactively Rebase from Here…" },
+      { "command": "jbCommitPanel.log.pushUpTo", "title": "Push All up to Here…" },
       { "command": "jbCommitPanel.log.newBranch", "title": "New Branch…" },
       { "command": "jbCommitPanel.log.newTag", "title": "New Tag…" },
       { "command": "jbCommitPanel.log.goChild", "title": "Go to Child Commit" },
@@ -214,7 +215,8 @@
         { "command": "jbCommitPanel.log.dropCommits", "when": "false" },
         { "command": "jbCommitPanel.log.squashCommits", "when": "false" },
         { "command": "jbCommitPanel.log.fixup", "when": "false" },
-        { "command": "jbCommitPanel.log.squashInto", "when": "false" }
+        { "command": "jbCommitPanel.log.squashInto", "when": "false" },
+        { "command": "jbCommitPanel.log.pushUpTo", "when": "false" }
       ],
       "view/title": [
         { "command": "jbCommitPanel.refresh", "when": "view == jbCommitPanel.localChanges", "group": "navigation" },
@@ -252,6 +254,7 @@
         { "command": "jbCommitPanel.log.dropCommits", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection == 'commit' && multi", "group": "4_reset@7" },
         { "command": "jbCommitPanel.log.squashCommits", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection == 'commit' && multi", "group": "4_reset@8" },
         { "command": "jbCommitPanel.log.interactiveRebase", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection == 'commit' && !multi", "group": "4_reset@9" },
+        { "command": "jbCommitPanel.log.pushUpTo", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection == 'commit' && !multi", "group": "4_reset@10" },
         { "command": "jbCommitPanel.log.newBranch", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection == 'commit' && !multi", "group": "5_new@1" },
         { "command": "jbCommitPanel.log.newTag", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection == 'commit' && !multi", "group": "5_new@2" },
         { "command": "jbCommitPanel.log.goChild", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection == 'commit' && !multi", "group": "6_nav@1" },

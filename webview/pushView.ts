@@ -115,8 +115,9 @@ export function startPushDialog(): void {
         ? `<span>:</span><input class="pb-input" id="pTargetInput" list="pTargets" spellcheck="false" autocomplete="off" value="${attr(i.target)}" aria-label="Branch to push to">`
         : `<span>:</span><a class="pb-link" data-act="target" title="Push to another branch">${esc(i.target)}</a>${i.isNew ? '<span class="pb-new">New</span>' : ''}`;
     }
+    const upTo = i.upTo ? ` title="${attr(`${i.branch} up to ${i.upTo.slice(0, 8)}`)}"` : '';
     return `<div class="prow pbranch${key === ALL ? ' selected' : ''}" data-key="${ALL}" role="option">`
-      + `<span class="pb-name">${esc(i.branch)}</span><span>→</span>${remote}${target}</div>`;
+      + `<span class="pb-name"${upTo}>${esc(i.branch)}</span><span>→</span>${remote}${target}</div>`;
   }
 
   function commitRowHtml(c: LogCommit): string {
