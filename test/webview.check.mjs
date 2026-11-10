@@ -287,6 +287,18 @@ try {
   check('dialog: menu item commits and pushes', r.last?.push === true && r.menuHidden, r.last);
 
   r = await evaluate(`(async () => {
+    const leaked = [];
+    const listen = (e) => leaked.push(e.code + (e.shiftKey ? '+shift' : ''));
+    window.addEventListener('keydown', listen);
+    const commits = sent('commit').length;
+    key(document.getElementById('cmsg'), { key: 'K', code: 'KeyK', metaKey: true, shiftKey: true });
+    window.removeEventListener('keydown', listen);
+    await wait(30);
+    return { leaked, commits: sent('commit').length - commits };
+  })()`);
+  check('dialog: ⇧⌘K (Push…) stays inside the commit dialog', r.leaked.length === 0 && r.commits === 0, r);
+
+  r = await evaluate(`(async () => {
     const msg = document.getElementById('cmsg');
     key(msg, { key: 'k', code: 'KeyK', metaKey: true, altKey: true });
     await wait(30);
@@ -566,6 +578,54 @@ try {
   check('tabs: the extension can switch tabs (conflicts → Local Changes)', r.log && r.changes, r);
   check('panel: Undo Commit message lands in the commit form', r.message === 'undone commit message', r.message);
 
+  // ------------------------------------------------------------ Stash tab
+  await open('stash', 1600, 520);
+  await evaluate(helpers);
+  r = await evaluate(`(async () => {
+    await wait(150);
+    const first = {
+      tab: document.getElementById('tabStash').classList.contains('on'),
+      lists: sent('stashList').length,
+      filesReq: sent('stashFilesRequest').map((m) => m.hash.slice(0, 2)),
+      rows: document.querySelectorAll('#stTree .row').length,
+    };
+    [...document.querySelectorAll('#stTree .row.file')][1].click();
+    await wait(120);
+    const diffReq = sent('stashDiff').at(-1);
+    const stashHeader = document.querySelector('#stDiff .diff-header')?.textContent ?? '';
+    const changesHeader = document.querySelector('#diffPane .diff-header')?.textContent ?? '';
+    document.getElementById('stApply').click();
+    document.getElementById('stPop').click();
+    document.querySelectorAll('#stTree .stash-row')[1].querySelector('[data-action="twisty"]').click();
+    await wait(50);
+    const filesReq2 = sent('stashFilesRequest').map((m) => m.hash.slice(0, 2));
+    const tree = document.getElementById('stTree');
+    document.querySelectorAll('#stTree .stash-row')[1].click();
+    tree.focus();
+    key(tree, { key: 'Delete' });
+    [...document.querySelectorAll('#stTree .row.file')][0].dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    document.getElementById('stCreate').click();
+    reply({ type: 'stashChanged' });
+    await wait(50);
+    return {
+      first, diffReq, stashHeader, changesHeader, filesReq2, actions: sent('stashAction'), lists: sent('stashList').length,
+      ctx: JSON.parse(document.querySelector('#stTree .stash-row').dataset.vscodeContext),
+      fileCtx: JSON.parse(document.querySelector('#stTree .row.file').dataset.vscodeContext),
+    };
+  })()`);
+  check('stash: opens on the Stash tab, asks for the list once', r.first.tab && r.first.lists === 1, r.first);
+  check('stash: an opened stash asks for its files', JSON.stringify(r.first.filesReq) === '["s0"]' && r.first.rows === 5, r.first);
+  check('stash: a file asks for its diff in that stash', r.diffReq?.hash.startsWith('s0') && r.diffReq.path === 'docs/architecture.md', r.diffReq);
+  check('stash: the diff goes to the Stash pane, not Local Changes', r.stashHeader.includes('stash@{0}') && !r.changesHeader.includes('stash@{0}'), r);
+  const acts = r.actions.map((a) => `${a.action}:${a.hash?.slice(0, 2) ?? ''}${a.path ? ':' + a.path : ''}`);
+  check('stash: Apply / Pop act on the stash of the selected file', acts[0] === 'apply:s0' && acts[1] === 'pop:s0', acts);
+  check('stash: the twisty opens a stash and loads its files', JSON.stringify(r.filesReq2) === '["s0","s1"]', r.filesReq2);
+  check('stash: Delete drops the selected stash', acts[2] === 'drop:s1', acts);
+  check('stash: double-click on a file opens the diff window there', acts[3] === 'showDiff:s0:packaging/api_camera_sync.py', acts);
+  check('stash: toolbar Stash Changes…', acts[4] === 'create:', acts);
+  check('stash: stashChanged asks for the list again', r.lists === 2, r.lists);
+  check('stash: context for the menus', r.ctx.webviewSection === 'stash' && r.ctx.hash.startsWith('s0') && r.fileCtx.webviewSection === 'stashFile' && r.fileCtx.path, r);
+
   // ------------------------------------------------------------ diff window of a commit
   await open('diffwin', 1200, 760);
   await evaluate(helpers);
@@ -583,6 +643,141 @@ try {
   check('diff window: commit files, the asked one selected and shown', r.files === 6 && r.selected === 'distribute_cameras.py' && r.requested === 'packaging/distribute_cameras.py', r);
   check('diff window: grouping toggles and is remembered', r.groups === 0 && r.prefs?.groupByDir === false, r);
   check('diff window: Esc closes it', r.cancel === 1, r.cancel);
+
+  // ------------------------------------------------------------ Push Commits dialog
+  await open('push', 900, 600);
+  await evaluate(helpers);
+  r = await evaluate(`(async () => {
+    await wait(150);
+    const foot = document.querySelector('.push-foot').getBoundingClientRect();
+    return {
+      branch: document.querySelector('#pList .pbranch').textContent,
+      commits: [...document.querySelectorAll('#pList .pcommit')].map((e) => e.textContent.slice(0, 9)),
+      selected: document.querySelector('#pList .prow.selected')?.dataset.key,
+      focused: document.activeElement?.id,
+      select: sent('pushSelect').map((m) => m.key),
+      root: document.querySelector('#pTree .row.group')?.textContent,
+      files: document.querySelectorAll('#pTree .row.file').length,
+      preview: getComputedStyle(document.getElementById('pDiff')).display !== 'none',
+      tags: document.getElementById('tagsCheck').classList.contains('on'),
+      push: !document.getElementById('pPush').disabled,
+      footVisible: foot.bottom <= innerHeight && foot.height > 20,
+    };
+  })()`);
+  check('push: the branch row says what goes where', r.branch === 'feature/spa-parallel→origin:feature/spa-parallel', r.branch);
+  check('push: the commits to push are listed', r.commits.length === 3 && r.commits[0] === 'frontend2', r.commits);
+  check('push: the branch row is selected, the list has focus (Enter pushes)', r.selected === 'all' && r.focused === 'pList', r);
+  check('push: the files of all commits, under a "N files" root', JSON.stringify(r.select) === '["all"]' && r.root === '10 files' && r.files === 10, r);
+  check('push: no diff preview at first, Push tags from the prefs, Push enabled', !r.preview && r.tags && r.push, r);
+  check('push: the buttons fit in the window', r.footVisible, r);
+
+  r = await evaluate(`(async () => {
+    const list = document.getElementById('pList');
+    document.querySelectorAll('#pList .pcommit')[2].click();
+    await wait(60);
+    const third = { key: sent('pushSelect').at(-1).key, files: document.querySelectorAll('#pTree .row.file').length };
+    list.focus();
+    key(list, { key: 'ArrowUp' });
+    await wait(60);
+    const merge = { key: sent('pushSelect').at(-1).key, placeholder: document.querySelector('#pTree .placeholder')?.textContent };
+    key(list, { key: 'Home' });
+    await wait(60);
+    key(list, { key: 'd', code: 'KeyD', metaKey: true });
+    await wait(150);
+    const diff = sent('pushDiff').at(-1);
+    const preview = getComputedStyle(document.getElementById('pDiff')).display !== 'none';
+    const header = document.querySelector('#pDiff .diff-header')?.textContent;
+    await wait(350);
+    const prefs = sent('pushPrefs').at(-1)?.prefs;
+    document.getElementById('pPreview').click();
+    await wait(30);
+    return { third, merge, diff, preview, header, prefs, hidden: getComputedStyle(document.getElementById('pDiff')).display === 'none' };
+  })()`);
+  check('push: a commit shows its own files', r.third.key.startsWith('p1') && r.third.files === 8, r.third);
+  check('push: arrows walk the list; a merge without own changes says so', r.merge.key.startsWith('p2') && r.merge.placeholder === 'No changed files', r.merge);
+  check('push: ⌘D turns the diff preview on and shows the selected file', r.preview && r.diff?.key === 'all' && r.diff.path === 'backend/spa2/views.py' && r.header.includes('views.py'), r);
+  check('push: the preview is remembered and toggles off', r.prefs?.preview === true && r.hidden, r);
+
+  r = await evaluate(`(async () => {
+    document.querySelector('#pList [data-act="target"]').click();
+    await wait(30);
+    const input = document.getElementById('pTargetInput');
+    const editing = { focused: document.activeElement === input, value: input.value, options: document.querySelectorAll('#pTargets option').length };
+    input.value = 'scratch';
+    key(input, { key: 'Escape' });
+    await wait(30);
+    const afterEsc = { input: !!document.getElementById('pTargetInput'), targets: sent('pushTarget').length, cancel: sent('cancel').length };
+    document.querySelector('#pList [data-act="target"]').click();
+    await wait(30);
+    document.getElementById('pTargetInput').value = 'feature/new-name';
+    key(document.getElementById('pTargetInput'), { key: 'Enter' });
+    await wait(30);
+    const waiting = { target: sent('pushTarget').at(-1)?.target, push: document.getElementById('pPush').disabled, status: document.getElementById('pStatus').textContent, runs: sent('pushRun').length };
+    reply({ type: 'pushInfo', info: { repoName: 'submarine', branch: 'feature/spa-parallel', remotes: ['origin'], remote: 'origin', target: 'feature/new-name', isNew: true,
+      commits: [], more: false, remoteBranches: ['main'] } });
+    await wait(60);
+    return { editing, afterEsc, waiting, row: document.querySelector('#pList .pbranch').textContent, note: document.querySelector('#pList .pnote')?.textContent,
+      push: !document.getElementById('pPush').disabled };
+  })()`);
+  check('push: clicking the target edits it in place, with the remote branches offered', r.editing.focused && r.editing.value === 'feature/spa-parallel' && r.editing.options === 3, r.editing);
+  check('push: Esc in the field keeps the target and the dialog', !r.afterEsc.input && r.afterEsc.targets === 0 && r.afterEsc.cancel === 0, r.afterEsc);
+  check('push: Enter sends the new target, Push waits for its commits', r.waiting.target === 'feature/new-name' && r.waiting.push && r.waiting.status === 'Loading…' && r.waiting.runs === 0, r.waiting);
+  check('push: a branch new on the remote is marked New and can be pushed', r.row.endsWith('feature/new-nameNew') && r.note?.startsWith('No new commits') && r.push, r);
+
+  r = await evaluate(`(async () => {
+    reply({ type: 'pushInfo', info: { repoName: 'submarine', branch: 'main', remotes: ['origin'], remote: 'origin', target: 'main', isNew: false, commits: [], more: false, remoteBranches: [] } });
+    await wait(30);
+    const withTags = !document.getElementById('pPush').disabled;
+    document.getElementById('tagsOpt').click();
+    await wait(30);
+    const nothing = { push: document.getElementById('pPush').disabled, note: document.querySelector('#pList .pnote')?.textContent, select: document.getElementById('tagsMode').disabled };
+    reply({ type: 'pushInfo', info: { repoName: 'submarine', branch: 'main', remotes: [], remote: null, target: 'main', isNew: false, commits: [], more: false, remoteBranches: [] } });
+    await wait(30);
+    const noRemote = { link: document.querySelector('#pList [data-act="remote"]').textContent, push: document.getElementById('pPush').disabled, force: document.getElementById('pForce').disabled };
+    document.querySelector('#pList [data-act="remote"]').click();
+    await wait(30);
+    return { withTags, nothing, noRemote, remote: sent('pushRemote').length };
+  })()`);
+  check('push: nothing to push, but tags: Push still pushes the tags', r.withTags, r);
+  check('push: nothing to push and no tags: Push is off', r.nothing.push && r.nothing.note === 'Nothing to push' && r.nothing.select, r.nothing);
+  check('push: no remote: "Define remote", no Push', r.noRemote.link === 'Define remote' && r.noRemote.push && r.noRemote.force, r.noRemote);
+  check('push: clicking the remote asks the extension (QuickPick)', r.remote === 1, r.remote);
+
+  await open('push', 900, 600);
+  await evaluate(helpers);
+  r = await evaluate(`(async () => {
+    await wait(150);
+    const list = document.getElementById('pList');
+    document.getElementById('pPush').click();
+    document.getElementById('tagsOpt').click();
+    document.getElementById('tagsOpt').click();
+    document.getElementById('tagsMode').value = 'current';
+    document.getElementById('tagsMode').dispatchEvent(new Event('change'));
+    key(list, { key: 'Enter' });
+    document.getElementById('tagsOpt').click();
+    key(list, { key: 'Enter', metaKey: true });
+    document.getElementById('pMore').click();
+    await wait(30);
+    const menu = !document.getElementById('pushMenu').hidden;
+    key(document.getElementById('pForce'), { key: 'Escape' });
+    await wait(30);
+    const menuClosedByEsc = document.getElementById('pushMenu').hidden && sent('cancel').length === 0;
+    document.getElementById('pMore').click();
+    await wait(30);
+    document.getElementById('pForce').click();
+    await wait(30);
+    const tree = document.getElementById('pTree');
+    tree.querySelectorAll('.row.file')[1].click();
+    tree.focus();
+    key(tree, { key: 'F4' });
+    key(list, { key: 'Escape' });
+    await wait(30);
+    return { runs: sent('pushRun').map((m) => (m.force ? 'force:' : '') + m.tags), menu, menuClosedByEsc, open: sent('open').map((m) => m.path), cancel: sent('cancel').length };
+  })()`);
+  check('push: Push, Enter in the list and ⌘⏎ push, with the chosen tags', JSON.stringify(r.runs.slice(0, 3)) === '["all","current","none"]', r.runs);
+  check('push: Push ∨ → Force Push (Esc closes only the menu)', r.menu && r.menuClosedByEsc && r.runs[3] === 'force:none', r);
+  check('push: F4 on a file jumps to its source', JSON.stringify(r.open) === '["backend/urls.py"]', r.open);
+  check('push: Esc cancels', r.cancel === 1, r.cancel);
 } catch (e) {
   console.error(e);
   failures++;

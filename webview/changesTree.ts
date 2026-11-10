@@ -18,6 +18,8 @@ export interface TreeHost {
   checkboxes(): boolean;
   /** False: files at the top level without "Changes N files" rows (files of a commit). */
   showGroups?: boolean;
+  /** The group row is a JetBrains root node: a folder and "N files", no group name (Push dialog). */
+  rootRow?: boolean;
   /** Shown when there are no files ("No local changes" by default; '' shows nothing). */
   emptyText?: string;
   /** False: rows carry no context for the VS Code context menu (it is for working-tree changes). */
@@ -261,9 +263,11 @@ export class ChangesTree {
         + `${iconHtml(f.icon, 'file')}<span class="name">${esc(basename(f.path))}</span><span class="hint">${esc(hint)}</span></div>`;
     }
     const count = `${r.files.length} file${r.files.length === 1 ? '' : 's'}`;
-    const folder = r.kind === 'dir'
+    const asRoot = r.kind === 'group' && !!this.host.rootRow;
+    const folder = r.kind === 'dir' || asRoot
       ? iconHtml(r.expanded ? this.folderOpenIcon ?? this.folderIcon : this.folderIcon, r.expanded ? 'folder-opened' : 'folder')
       : '';
+    const name = asRoot ? '' : `<span class="name">${esc(r.label)}</span>`;
     const ctx = this.host.contextMenu === false ? NO_MENU : JSON.stringify({
       webviewSection: 'node',
       nodeKind: r.kind,
@@ -275,7 +279,7 @@ export class ChangesTree {
     const check = checks ? `<span class="check ${this.checkState(r.files)}" data-action="toggle"></span>` : '';
     return `<div class="row ${r.kind}${sel}" data-key="${attr(r.key)}" style="--depth:${r.depth}" data-vscode-context="${attr(ctx)}" role="treeitem" aria-expanded="${r.expanded}">`
       + `<span class="twisty codicon codicon-chevron-${r.expanded ? 'down' : 'right'}" data-action="twisty"></span>`
-      + `${check}${folder}<span class="name">${esc(r.label)}</span><span class="hint">${count}</span></div>`;
+      + `${check}${folder}${name}<span class="hint">${count}</span></div>`;
   }
 
   private updateSelectionDom(): void {

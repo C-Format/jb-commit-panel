@@ -23,6 +23,11 @@ export function primaryMod(e: KeyboardEvent | MouseEvent): boolean {
   return isMac ? e.metaKey : e.ctrlKey;
 }
 
+export const dateFmt = new Intl.DateTimeFormat(undefined, { day: '2-digit', month: '2-digit', year: 'numeric' });
+export const timeFmt = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' });
+/** "04.11.2026, 10:38" (in the user's locale) from seconds since the epoch, like the JetBrains Log. */
+export const dateTime = (t: number) => `${dateFmt.format(t * 1000)}, ${timeFmt.format(t * 1000)}`;
+
 export const icon = (name: string) => `<span class="codicon codicon-${name}"></span>`;
 
 /** Toolbar button. */

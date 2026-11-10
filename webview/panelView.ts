@@ -1,14 +1,15 @@
 // Local Changes panel: changes tree on the left, diff preview on the right. By default commits go
 // through the Commit Changes dialog; with jbCommitPanel.nonModalCommit the tree gets checkboxes and
 // the commit form sits under it.
-import type { DiffMode, FileEntry, StateMessage, ToWebview } from '../src/shared/protocol';
+import type { DiffMode, FileEntry, StateMessage, SyntaxPalette, ToWebview } from '../src/shared/protocol';
 import { ChangesTree } from './changesTree';
 import { DiffPane } from './diffPane';
 import { $, attr, dragHandle, esc, icon, post, primaryMod, tb, vscodeApi } from './dom';
 import { defaultLogUi, type LogUiState, LogView } from './logView';
+import { defaultStashUi, type StashUiState, StashView } from './stashView';
 import type { Row } from './tree';
 
-type Tab = 'changes' | 'log';
+type Tab = 'changes' | 'stash' | 'log';
 
 interface Persisted {
   leftWidth: number;
@@ -25,6 +26,7 @@ interface Persisted {
   /** Local Changes or Log, like the tabs of the JetBrains Git tool window. */
   tab: Tab;
   log: LogUiState;
+  stash: StashUiState;
 }
 
 export function startPanel(): void {
@@ -41,7 +43,8 @@ export function startPanel(): void {
     toggles: {},
     collapsed: [],
     ...saved,
-    tab: saved.tab === 'log' ? 'log' : 'changes',
+    tab: saved.tab === 'log' || saved.tab === 'stash' ? saved.tab : 'changes',
+    stash: { ...defaultStashUi(), ...saved.stash },
     log: { ...logDefaults, ...saved.log, filter: { ...logDefaults.filter, ...saved.log?.filter } },
   };
 
@@ -64,6 +67,7 @@ export function startPanel(): void {
 <div class="panel-root">
 <div class="tabs" role="tablist">
   <button class="tab" id="tabChanges" data-tab="changes" role="tab">Local Changes</button>
+  <button class="tab" id="tabStash" data-tab="stash" role="tab">Stash</button>
   <button class="tab" id="tabLog" data-tab="log" role="tab">Log</button>
 </div>
 <div class="tab-body">
@@ -73,6 +77,7 @@ export function startPanel(): void {
       ${tb('tbRefresh', 'refresh', 'Refresh')}
       ${tb('tbCommit', 'git-commit', 'Commit… (⌘K)')}
       ${tb('tbRollback', 'discard', 'Rollback… (⌥⌘Z)')}
+      ${tb('tbStash', 'git-stash', 'Stash Changes…')}
       <div class="vsep"></div>
       ${tb('tbDiff', 'diff', 'Show Diff Preview')}
       ${tb('tbGroup', 'list-tree', 'Group by Directory')}
@@ -101,6 +106,7 @@ export function startPanel(): void {
   <div class="splitter" id="splitter"></div>
   <div class="right"><div id="diffPane"></div></div>
 </div>
+<div class="log-host" id="stashHost" hidden></div>
 <div class="log-host" id="logHost" hidden></div>
 </div>
 </div>
@@ -238,6 +244,7 @@ export function startPanel(): void {
 
   $('tbRefresh').addEventListener('click', () => post({ type: 'refresh' }));
   $('tbCommit').addEventListener('click', () => commitAction(false));
+  $('tbStash').addEventListener('click', () => post({ type: 'stashAction', action: 'create' }));
   $('tbRollback').addEventListener('click', () => {
     const files = tree.selectedFiles();
     if (files.length) post({ type: 'rollback', paths: files.map((f) => f.path) });
@@ -275,20 +282,29 @@ export function startPanel(): void {
   // ---------------------------------------------------------------- tabs
 
   let logView: LogView | null = null;
+  let stashView: StashView | null = null;
+  let palette: SyntaxPalette | null = null;
 
   function showTab(tab: Tab, focus = false): void {
     ui.tab = tab;
     persist();
-    $('layout').hidden = tab !== 'changes';
-    $('logHost').hidden = tab !== 'log';
-    $('tabChanges').classList.toggle('on', tab === 'changes');
-    $('tabLog').classList.toggle('on', tab === 'log');
-    $('tabChanges').setAttribute('aria-selected', String(tab === 'changes'));
-    $('tabLog').setAttribute('aria-selected', String(tab === 'log'));
+    const tabs: Array<[Tab, string, string]> = [['changes', 'tabChanges', 'layout'], ['stash', 'tabStash', 'stashHost'], ['log', 'tabLog', 'logHost']];
+    for (const [t, tabId, bodyId] of tabs) {
+      $(bodyId).hidden = t !== tab;
+      $(tabId).classList.toggle('on', t === tab);
+      $(tabId).setAttribute('aria-selected', String(t === tab));
+    }
     if (tab === 'log') {
       logView ??= new LogView($('logHost'), ui.log, persist);
       logView.show();
       if (focus) logView.focus();
+    } else if (tab === 'stash') {
+      if (!stashView) {
+        stashView = new StashView($('stashHost'), ui.stash, persist);
+        if (palette) stashView.setPalette(palette);
+      }
+      stashView.show();
+      if (focus) stashView.focus();
     } else if (focus) {
       tree.focus();
     }
@@ -296,6 +312,7 @@ export function startPanel(): void {
 
   $('tabChanges').addEventListener('click', () => showTab('changes', true));
   $('tabLog').addEventListener('click', () => showTab('log', true));
+  $('tabStash').addEventListener('click', () => showTab('stash', true));
 
   document.addEventListener('keydown', (e) => {
     if (ui.tab !== 'changes' && (e.key === 'F7' || e.key === 'F4')) return;
@@ -354,15 +371,22 @@ export function startPanel(): void {
       logView?.onMessage(m);
       return;
     }
+    if (m.type.startsWith('stash')) {
+      stashView?.onMessage(m);
+      return;
+    }
     switch (m.type) {
       case 'state':
         onState(m);
         break;
       case 'diff':
-        diff.onDiff(m);
+        if (m.pane === 'stash') stashView?.onDiff(m);
+        else diff.onDiff(m);
         break;
       case 'palette':
+        palette = m.palette;
         diff.setPalette(m.palette);
+        stashView?.setPalette(m.palette);
         break;
       case 'config':
         if (m.nonModalCommit !== nonModal) {

@@ -1,7 +1,8 @@
 // Branch and commit actions of the Log (context menus and the Log toolbar), like JetBrains: checkout,
-// new branch, merge, update, push, rename, delete; cherry-pick, checkout revision, reset, revert,
-// undo commit, new tag, create patch. Whatever changes the repository in a way that is hard to undo
-// asks first. Network operations go through VS Code's git extension so its sign-in works.
+// new branch, merge, update, rename, delete; cherry-pick, checkout revision, reset, revert, undo
+// commit, new tag, create patch (Push… is the Push Commits dialog, push.ts). Whatever changes the
+// repository in a way that is hard to undo asks first. Network operations go through VS Code's git
+// extension so its sign-in works.
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
@@ -141,41 +142,6 @@ export class LogActions {
       if (repo) await repo.fetch(remote, `${remoteBranch}:${branch}`);
       else await g.run(r, ['fetch', remote, `${remoteBranch}:${branch}`]);
     }, `Updated ${branch}`);
-  }
-
-  async push(t: BranchTarget): Promise<void> {
-    const root = this.host.root();
-    if (!root) return;
-    const git = this.host.git();
-    const branch = t.branchKind === 'head' ? (await git.refs(root)).head.branch : t.ref;
-    if (!branch) {
-      void vscode.window.showInformationMessage('HEAD is detached: there is no branch to push.');
-      return;
-    }
-    const repo = this.host.repo();
-    const ahead = await git.aheadOfUpstream(root, branch);
-    let remote: string | undefined;
-    if (ahead === null) {
-      const remotes = repo?.state.remotes.map((r) => r.name)
-        ?? (await git.text(root, ['remote']).catch(() => '')).split('\n').filter(Boolean);
-      remote = remotes.includes('origin') ? 'origin' : remotes[0];
-      if (!remote) {
-        void vscode.window.showErrorMessage('No remote to push to. Add one with "git remote add".');
-        return;
-      }
-    } else if (ahead === 0) {
-      void vscode.window.showInformationMessage(`Nothing to push: ${branch} is up to date with its upstream.`);
-      return;
-    }
-    const question = ahead === null
-      ? `Push ${branch} to ${remote} as a new branch?`
-      : `Push ${ahead} commit${ahead === 1 ? '' : 's'} from ${branch}?`;
-    if (await vscode.window.showInformationMessage(question, { modal: true }, 'Push') !== 'Push') return;
-    await this.run(`Pushing ${branch}…`, async (r, g) => {
-      const upstreamRemote = remote ?? (await g.text(r, ['config', `branch.${branch}.remote`])).trim();
-      if (repo) await repo.push(upstreamRemote, branch, ahead === null);
-      else await g.run(r, ['push', ...(ahead === null ? ['--set-upstream'] : []), upstreamRemote, branch]);
-    }, `Pushed ${branch}`);
   }
 
   async rename(t: BranchTarget): Promise<void> {
@@ -361,32 +327,42 @@ export class LogActions {
     }
   }
 
-  // ------------------------------------------------------------ running
+  private run(title: string, fn: (root: string, git: Git) => Promise<void>, done: string): Promise<boolean> {
+    return runGitAction(this.host, title, fn, done);
+  }
+}
 
-  /** Runs a git operation with progress; conflicts point to Local Changes, other errors are shown. */
-  private async run(title: string, fn: (root: string, git: Git) => Promise<void>, done: string): Promise<boolean> {
-    const root = this.host.root();
-    if (!root) return false;
-    const git = this.host.git();
-    try {
-      await vscode.window.withProgress({ location: vscode.ProgressLocation.Window, title }, () => fn(root, git));
-      vscode.window.setStatusBarMessage(`$(check) ${done}`, 4000);
-      return true;
-    } catch (e) {
-      const conflicts = await git.conflicts(root).catch(() => []);
-      if (conflicts.length) {
-        const answer = await vscode.window.showWarningMessage(
-          `${title.replace(/…$/, '')} stopped: conflicts in ${conflicts.length} file${conflicts.length === 1 ? '' : 's'}. `
-            + 'Resolve them in Local Changes (Merge Conflicts) and commit.',
-          'Show Local Changes',
-        );
-        if (answer === 'Show Local Changes') await this.host.showLocalChanges();
-      } else {
-        void vscode.window.showErrorMessage(`${title.replace(/…$/, '')} failed: ${errorText(e)}`);
-      }
-      return false;
-    } finally {
-      await this.host.refresh();
+/**
+ * Runs a git operation with progress in the status bar. Conflicts point to Local Changes, other
+ * errors show git's text; the changes list refreshes either way.
+ */
+export async function runGitAction(
+  host: Pick<ActionsHost, 'git' | 'root' | 'refresh' | 'showLocalChanges'>,
+  title: string,
+  fn: (root: string, git: Git) => Promise<void>,
+  done: string,
+): Promise<boolean> {
+  const root = host.root();
+  if (!root) return false;
+  const git = host.git();
+  try {
+    await vscode.window.withProgress({ location: vscode.ProgressLocation.Window, title }, () => fn(root, git));
+    vscode.window.setStatusBarMessage(`$(check) ${done}`, 4000);
+    return true;
+  } catch (e) {
+    const conflicts = await git.conflicts(root).catch(() => []);
+    if (conflicts.length) {
+      const answer = await vscode.window.showWarningMessage(
+        `${title.replace(/…$/, '')} stopped: conflicts in ${conflicts.length} file${conflicts.length === 1 ? '' : 's'}. `
+          + 'Resolve them in Local Changes (Merge Conflicts) and commit.',
+        'Show Local Changes',
+      );
+      if (answer === 'Show Local Changes') await host.showLocalChanges();
+    } else {
+      void vscode.window.showErrorMessage(`${title.replace(/…$/, '')} failed: ${errorText(e)}`);
     }
+    return false;
+  } finally {
+    await host.refresh();
   }
 }

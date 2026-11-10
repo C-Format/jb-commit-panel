@@ -1,11 +1,12 @@
-// Messages exchanged between the extension host and its two webviews: the Local Changes panel and the
-// Commit Changes dialog. Both run the same bundle (media/webview.js); <body data-view> tells them apart.
+// Messages exchanged between the extension host and its webviews: the Git panel, the Commit Changes
+// dialog, the diff window and the Push Commits dialog. All run the same bundle (media/webview.js);
+// <body data-view> tells them apart.
 
 export type FileKind = 'modified' | 'added' | 'deleted' | 'renamed' | 'unversioned' | 'conflict';
 export type GroupId = 'conflicts' | 'changes' | 'unversioned';
 
-/** Which UI a webview hosts: the Git panel, the Commit Changes dialog or the diff window of a commit. */
-export type ViewKind = 'panel' | 'dialog' | 'diff';
+/** Which UI a webview hosts: the Git panel, the Commit Changes dialog, the diff window or Push Commits. */
+export type ViewKind = 'panel' | 'dialog' | 'diff' | 'push';
 
 export type DiffMode = 'split' | 'unified';
 
@@ -58,6 +59,8 @@ export interface DiffMessage {
   message?: string;
   /** Hash of both sides, lets the webview skip re-rendering an unchanged diff. */
   version: string;
+  /** Which diff pane of the panel asked: Local Changes (default) or the Stash tab. */
+  pane?: 'stash';
 }
 
 export type SyntaxCategory =
@@ -128,6 +131,20 @@ export interface CommitDetails {
   message: string;
 }
 
+export type StashAction = 'create' | 'apply' | 'pop' | 'drop' | 'branch' | 'clear' | 'showDiff';
+
+/** An entry of `git stash list`. */
+export interface StashEntry {
+  /** "stash@{0}" */
+  ref: string;
+  hash: string;
+  /** HEAD when stashed, the index, and (with untracked files) the untracked files' commit. */
+  parents: string[];
+  time: number;
+  /** "On main: message" or "WIP on main: 1a2b3c4 last commit". */
+  message: string;
+}
+
 export interface LogFilter {
   text: string;
   regex: boolean;
@@ -152,6 +169,47 @@ export interface DiffWindowPrefs {
   groupByDir?: boolean;
   /** Width of the file list, px. */
   listWidth?: number;
+}
+
+// ---------------------------------------------------------------- Push Commits dialog
+
+/** Push tags: none, all of them (`--tags`) or the annotated ones on the pushed commits (`--follow-tags`). */
+export type PushTags = 'none' | 'all' | 'current';
+
+/** What the Push Commits dialog shows: the branch, where it goes and the commits that go there. */
+export interface PushInfo {
+  /** Repository folder name, for the title. */
+  repoName: string;
+  branch: string;
+  remotes: string[];
+  /** null: the repository has no remote yet ("Define remote"). */
+  remote: string | null;
+  /** Branch name on the remote. */
+  target: string;
+  /** The target branch isn't on the remote yet. */
+  isNew: boolean;
+  /** Commits to push, newest first. */
+  commits: LogCommit[];
+  /** More commits than listed. */
+  more: boolean;
+  /** Branches of the remote, offered while editing the target. */
+  remoteBranches: string[];
+  error?: string;
+}
+
+/** Push dialog options and layout the extension keeps between openings. */
+export interface PushPrefs {
+  pushTags?: boolean;
+  tagsMode?: 'all' | 'current';
+  groupByDir?: boolean;
+  /** The diff preview below the lists is shown. */
+  preview?: boolean;
+  mode?: DiffMode;
+  collapse?: boolean;
+  /** Width of the commit list, px. */
+  listWidth?: number;
+  /** Share of the height given to the lists when the preview is shown. */
+  topShare?: number;
 }
 
 export interface CommitRequest {
@@ -194,10 +252,26 @@ export type ToWebview =
   /** Go to Parent / Child Commit (context menu of a commit). */
   | { type: 'logNavigate'; hash: string; to: 'parent' | 'child' }
   /** Switch the panel to a tab (e.g. Local Changes after a merge stopped on conflicts). */
-  | { type: 'showTab'; tab: 'changes' | 'log' }
+  | { type: 'showTab'; tab: 'changes' | 'stash' | 'log' }
+  // Stash tab of the panel
+  | { type: 'stashes'; stashes: StashEntry[] }
+  | {
+    type: 'stashFiles'; hash: string; files: FileEntry[]; error?: string;
+    folderIcon?: IconRef; folderOpenIcon?: IconRef; iconCss: string;
+  }
+  /** The stash list changed (stashed, applied, dropped elsewhere): ask again. */
+  | { type: 'stashChanged' }
   // Diff window
   | {
     type: 'diffInit'; title: string; files: FileEntry[]; selected?: string; prefs: DiffWindowPrefs;
+    folderIcon?: IconRef; folderOpenIcon?: IconRef; iconCss: string;
+  }
+  // Push Commits dialog: `pushInit` when it opens, `pushInfo` after another remote or target.
+  | { type: 'pushInit'; info: PushInfo; prefs: PushPrefs }
+  | { type: 'pushInfo'; info: PushInfo }
+  /** Files of a row of the commit list: `key` is "all" (the branch row) or a commit hash. */
+  | {
+    type: 'pushFiles'; key: string; files: FileEntry[]; error?: string;
     folderIcon?: IconRef; folderOpenIcon?: IconRef; iconCss: string;
   };
 
@@ -210,6 +284,11 @@ export type FromWebview =
   | { type: 'addToVcs'; paths: string[] }
   /** Delete key in the changes tree (the extension asks first). */
   | { type: 'deleteFiles'; paths: string[] }
+  // Stash tab of the panel
+  | { type: 'stashList' }
+  | { type: 'stashFilesRequest'; hash: string }
+  | { type: 'stashDiff'; hash: string; path: string; requestId: number }
+  | { type: 'stashAction'; action: StashAction; hash?: string; path?: string }
   | CommitRequest
   | { type: 'amendToggled'; amend: boolean; currentMessage: string }
   // Local Changes panel
@@ -235,4 +314,13 @@ export type FromWebview =
   }
   | { type: 'copy'; text: string }
   // Diff window
-  | { type: 'diffPrefs'; prefs: DiffWindowPrefs };
+  | { type: 'diffPrefs'; prefs: DiffWindowPrefs }
+  // Push Commits dialog
+  | { type: 'pushSelect'; key: string }
+  | { type: 'pushDiff'; key: string; path: string; requestId: number }
+  /** Click on the remote: pick another one or define one. */
+  | { type: 'pushRemote' }
+  /** The target branch name was edited. */
+  | { type: 'pushTarget'; target: string }
+  | { type: 'pushRun'; force: boolean; tags: PushTags }
+  | { type: 'pushPrefs'; prefs: PushPrefs };

@@ -214,6 +214,129 @@ async function main() {
     assert.equal(await git.isPushed(root, before), false);
     assert.deepEqual(await git.conflicts(root), []);
 
+    // Stash.
+    write(root, 'a.txt', 'stash me\n');
+    write(root, 'b.txt', 'keep me\n');
+    write(root, 'loose.txt', 'untracked\n');
+    assert.deepEqual(await git.stashList(root), []);
+    await git.stashPush(root, { message: 'only a', paths: ['a.txt'] });
+    let stashes = await git.stashList(root);
+    assert.equal(stashes.length, 1);
+    assert.equal(stashes[0].ref, 'stash@{0}');
+    assert.match(stashes[0].message, /^On main: only a$/);
+    assert.deepEqual((await git.stashFiles(root, stashes[0])).map((f) => `${f.kind}:${f.path}`), ['modified:a.txt']);
+    assert.equal(fs.readFileSync(path.join(root, 'b.txt'), 'utf8'), 'keep me\n', 'other files untouched');
+    assert.notEqual(fs.readFileSync(path.join(root, 'a.txt'), 'utf8'), 'stash me\n', 'a.txt stashed away');
+    await git.stashPush(root, { message: 'with untracked', paths: ['b.txt', 'loose.txt'], includeUntracked: true });
+    stashes = await git.stashList(root);
+    assert.equal(stashes.length, 2);
+    assert.equal(stashes[0].parents.length, 3, 'untracked commit');
+    assert.deepEqual((await git.stashFiles(root, stashes[0])).map((f) => `${f.kind}:${f.path}`), ['modified:b.txt', 'unversioned:loose.txt']);
+    assert.equal(fs.existsSync(path.join(root, 'loose.txt')), false);
+    await git.stashApply(root, 'stash@{0}', false);
+    assert.equal(fs.readFileSync(path.join(root, 'loose.txt'), 'utf8'), 'untracked\n');
+    assert.equal((await git.stashList(root)).length, 2, 'apply keeps the stash');
+    await git.stashDrop(root, 'stash@{0}');
+    await git.stashApply(root, 'stash@{0}', true);
+    assert.equal(fs.readFileSync(path.join(root, 'a.txt'), 'utf8'), 'stash me\n');
+    assert.equal((await git.stashList(root)).length, 0, 'pop removes it');
+    await git.stashPush(root, { message: 'to a branch' });
+    await git.stashBranch(root, 'from-stash', 'stash@{0}');
+    assert.equal((await git.refs(root)).head.branch, 'from-stash');
+    assert.equal(fs.readFileSync(path.join(root, 'b.txt'), 'utf8'), 'keep me\n');
+    await git.stashPush(root, { includeUntracked: true });
+    await git.stashClear(root);
+    assert.deepEqual(await git.stashList(root), []);
+
+    // Push: what a branch would send to a remote (a bare repository), then pushing it.
+    sh(root, 'checkout', '-q', 'main');
+    const remoteDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'jbcp-remote-')));
+    const cloneDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'jbcp-clone-')));
+    try {
+      sh(remoteDir, 'init', '-q', '--bare');
+      assert.deepEqual(await git.remotes(root), []);
+      await git.addRemote(root, 'origin', remoteDir);
+      assert.deepEqual(await git.remotes(root), ['origin']);
+      assert.equal(await git.upstreamOf(root, 'main'), null);
+
+      // Nothing on the remote yet: every commit goes, the branch is new there.
+      let out = await git.outgoing(root, 'main', 'origin', 'main');
+      const mainHash = sh(root, 'rev-parse', 'main').trim();
+      assert.equal(out.isNew, true);
+      assert.equal(out.tip, mainHash);
+      assert.equal(out.commits[0].hash, mainHash);
+      assert.equal(out.commits.at(-1)!.parents.length, 0, 'down to the first commit');
+      assert.equal(out.base, null);
+      assert.ok((await git.rangeChanges(root, null, mainHash)).every((f) => f.kind === 'added'), 'from an empty tree');
+
+      await git.push(root, 'origin', 'refs/heads/main:refs/heads/main', { setUpstream: true });
+      assert.deepEqual(await git.upstreamOf(root, 'main'), { remote: 'origin', branch: 'main' });
+      assert.deepEqual(await git.remoteBranches(root, 'origin'), ['main']);
+      out = await git.outgoing(root, 'main', 'origin', 'main');
+      assert.equal(out.isNew, false);
+      assert.deepEqual(out.commits, []);
+
+      // Two new commits: newest first, and the files of both together.
+      write(root, 'push1.txt', 'one\n');
+      sh(root, 'add', 'push1.txt');
+      sh(root, 'commit', '-q', '-m', 'push one');
+      write(root, 'a.txt', 'pushed\n');
+      sh(root, 'commit', '-q', '-a', '-m', 'push two');
+      out = await git.outgoing(root, 'main', 'origin', 'main');
+      assert.deepEqual(out.commits.map((c) => c.subject), ['push two', 'push one']);
+      assert.equal(out.base, sh(root, 'rev-parse', 'origin/main').trim());
+      assert.deepEqual((await git.rangeChanges(root, out.base, out.tip)).map((f) => `${f.kind}:${f.path}`).sort(),
+        ['added:push1.txt', 'modified:a.txt']);
+
+      // Push tags "Current Branch": the annotated tags on the pushed commits.
+      sh(root, 'tag', '-a', 'v-push', '-m', 'release', 'HEAD~1');
+      sh(root, 'tag', 'light', 'HEAD');
+      assert.deepEqual(await git.annotatedTagsAt(root, new Set(out.commits.map((c) => c.hash))), ['v-push']);
+
+      // Another branch name on the remote: new there, only what no remote branch has yet.
+      out = await git.outgoing(root, 'main', 'origin', 'renamed');
+      assert.equal(out.isNew, true);
+      assert.deepEqual(out.commits.map((c) => c.subject), ['push two', 'push one']);
+      assert.equal(out.base, sh(root, 'rev-parse', 'origin/main').trim());
+
+      // The remote went its own way: only our side counts; after a rebase onto it the push goes through.
+      sh(cloneDir, 'clone', '-q', remoteDir, '.');
+      sh(cloneDir, 'config', 'user.email', 'other@example.com');
+      sh(cloneDir, 'config', 'user.name', 'Other');
+      sh(cloneDir, 'config', 'commit.gpgsign', 'false');
+      write(cloneDir, 'theirs.txt', 'theirs\n');
+      sh(cloneDir, 'add', 'theirs.txt');
+      sh(cloneDir, 'commit', '-q', '-m', 'theirs');
+      sh(cloneDir, 'push', '-q', 'origin', 'main');
+      sh(root, 'fetch', '-q', 'origin');
+      out = await git.outgoing(root, 'main', 'origin', 'main');
+      assert.deepEqual(out.commits.map((c) => c.subject), ['push two', 'push one']);
+      assert.ok(!(await git.rangeChanges(root, out.base, out.tip)).some((f) => f.path === 'theirs.txt'), 'not their changes');
+      await assert.rejects(git.push(root, 'origin', 'refs/heads/main:refs/heads/main'), /rejected|fetch first|non-fast-forward/);
+      write(root, 'dirty.txt', 'local change\n');
+      sh(root, 'add', 'dirty.txt');
+      await git.rebase(root, 'refs/remotes/origin/main');
+      assert.equal(fs.readFileSync(path.join(root, 'dirty.txt'), 'utf8'), 'local change\n', 'autostash keeps local changes');
+      sh(root, 'reset', '-q', '--', 'dirty.txt');
+      fs.unlinkSync(path.join(root, 'dirty.txt'));
+      out = await git.outgoing(root, 'main', 'origin', 'main');
+      assert.deepEqual(out.commits.map((c) => c.subject), ['push two', 'push one']);
+      assert.equal(out.base, sh(root, 'rev-parse', 'origin/main').trim(), 'on top of theirs now');
+      await git.push(root, 'origin', 'refs/heads/main:refs/heads/main');
+      assert.equal(sh(remoteDir, 'rev-parse', 'main').trim(), sh(root, 'rev-parse', 'main').trim());
+
+      // Force push with lease: refused while our idea of the remote is stale.
+      sh(cloneDir, 'pull', '-q', '--rebase', 'origin', 'main');
+      write(cloneDir, 'theirs.txt', 'theirs 2\n');
+      sh(cloneDir, 'commit', '-q', '-a', '-m', 'theirs 2');
+      sh(cloneDir, 'push', '-q', 'origin', 'main');
+      sh(root, 'commit', '-q', '--amend', '-m', 'push two (amended)');
+      await assert.rejects(git.push(root, 'origin', 'refs/heads/main:refs/heads/main', { forceWithLease: true }), /stale info|rejected/);
+    } finally {
+      fs.rmSync(remoteDir, { recursive: true, force: true });
+      fs.rmSync(cloneDir, { recursive: true, force: true });
+    }
+
     // Parser edge cases.
     assert.deepEqual(parseStatus(''), []);
     assert.deepEqual(parseStatus('AD x\0'), []);

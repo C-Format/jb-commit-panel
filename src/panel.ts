@@ -9,7 +9,9 @@ import { DiffWindow } from './diffWindow';
 import { IconResolver } from './icons';
 import { GitLog } from './log';
 import { LogActions } from './logActions';
+import { StashController } from './stash';
 import { modalEditorsEnabled, ModalSize, openModalEditor } from './modal';
+import { PushDialog } from './push';
 import type {
   CommitRequest, DialogPrefs, DiffMessage, FileEntry, FromWebview, StateMessage, SyntaxPalette, ToWebview, ViewKind,
 } from './shared/protocol';
@@ -130,6 +132,10 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
   readonly diffWindow: DiffWindow;
   /** Branch and commit actions of the Log. */
   readonly actions: LogActions;
+  /** Stash tab of the panel. */
+  readonly stash: StashController;
+  /** Push Commits dialog (⇧⌘K). */
+  readonly pushDialog: PushDialog;
 
   constructor(private readonly ctx: vscode.ExtensionContext) {
     this.dialogSize = new ModalSize(ctx.globalState, DIALOG_SIZE_KEY, DEFAULT_DIALOG_SIZE);
@@ -156,12 +162,46 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
     this.actions = new LogActions({
       git: () => this.git,
       root: () => this.root,
-      repo: () => (this.root ? this.api?.getRepository(vscode.Uri.file(this.root)) ?? undefined : undefined),
+      repo: () => this.apiRepo(),
       refresh: () => this.refresh(),
       setDraftMessage: (message) => this.setDraftMessage(message),
       showLocalChanges: () => this.showTab('changes'),
     });
+    this.stash = new StashController({
+      git: () => this.git,
+      root: () => this.root,
+      icons: this.icons,
+      post: (m) => {
+        if (this.panelClient) this.postTo(this.panelClient, m);
+      },
+      panelUri: (u) => this.panelClient?.webview.asWebviewUri(u).toString() ?? u.toString(),
+      files: () => this.files,
+      refresh: () => this.refresh(),
+      showDiff: (diff) => this.diffWindow.show(diff),
+      showLocalChanges: () => this.showTab('changes'),
+    });
+    this.pushDialog = new PushDialog({
+      git: () => this.git,
+      root: () => this.root,
+      repo: () => this.apiRepo(),
+      icons: this.icons,
+      palette: () => this.palette,
+      globalState: ctx.globalState,
+      webviewOptions: () => this.webviewOptions(),
+      html: (webview) => this.html(webview, 'push'),
+      openFile: (relPath) => this.openFile(relPath),
+      refresh: () => this.refresh(),
+      showLocalChanges: () => this.showTab('changes'),
+      closeOtherModals: () => {
+        if (this.dialog?.modal) this.dialog.panel.dispose();
+        this.diffWindow.closeModal();
+      },
+    });
     this.initialized = this.init();
+  }
+
+  private apiRepo() {
+    return this.root ? this.api?.getRepository(vscode.Uri.file(this.root)) ?? undefined : undefined;
   }
 
   private async init(): Promise<void> {
@@ -258,6 +298,10 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
     try {
       if (m.type === 'logAction') {
         if (client.kind === 'panel') await this.logAction(m);
+        return;
+      }
+      if (StashController.handles(m)) {
+        if (client.kind === 'panel') await this.stash.handle(m);
         return;
       }
       if (GitLog.handles(m)) {
@@ -372,6 +416,7 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
     this.byPath.clear();
     for (const c of this.clients()) c.lastDiff = undefined;
     this.log.reset();
+    this.stash.reset();
     if (!root) return;
     if (remember) await this.ctx.workspaceState.update(REPO_KEY, root);
     try {
@@ -388,7 +433,7 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
       this.repoDisposables.push(w, w.onDidChange(onEvent), w.onDidCreate(onEvent), w.onDidDelete(onEvent));
     };
     watch(root, '**');
-    if (this.gitDir && !this.gitDir.startsWith(root + path.sep)) watch(this.gitDir, '{index,HEAD,MERGE_HEAD,refs/**}');
+    if (this.gitDir && !this.gitDir.startsWith(root + path.sep)) watch(this.gitDir, '{index,HEAD,MERGE_HEAD,refs/**,logs/refs/stash}');
 
     const apiRepo = this.api?.getRepository(vscode.Uri.file(root));
     if (apiRepo) this.repoDisposables.push(apiRepo.state.onDidChange(() => this.scheduleRefresh()));
@@ -400,7 +445,9 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
     const i = file.indexOf(marker);
     if (i < 0) return true;
     const rest = file.slice(i + marker.length);
-    return rest === 'index' || rest === 'HEAD' || rest === 'MERGE_HEAD' || rest.startsWith(`refs${path.sep}`);
+    // logs/refs/stash: dropping a stash other than the newest only rewrites the stash reflog.
+    return rest === 'index' || rest === 'HEAD' || rest === 'MERGE_HEAD' || rest.startsWith(`refs${path.sep}`)
+      || rest === ['logs', 'refs', 'stash'].join(path.sep);
   }
 
   // ------------------------------------------------------------ refresh
@@ -429,6 +476,7 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
       await this.loadStatus();
       this.postState();
       void this.log.checkRefs();
+      void this.stash.checkChanged();
     } finally {
       this.refreshing = false;
       if (this.refreshQueued) {
@@ -505,8 +553,10 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
     await this.loadTheme();
     this.applyWebviewOptions();
     this.diffWindow.applyWebviewOptions();
+    this.pushDialog.applyWebviewOptions();
     this.post({ type: 'palette', palette: this.palette });
     this.diffWindow.updatePalette();
+    this.pushDialog.updatePalette();
     this.postState();
   }
 
@@ -647,7 +697,8 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
       4000,
     );
     await this.refresh();
-    if (req.push) await this.push(root);
+    // "Commit and Push…": the Push Commits dialog, like JetBrains.
+    if (req.push) await this.pushDialog.show();
   }
 
   /** Returns false when the user backs out at the conflict-markers question. */
@@ -683,31 +734,6 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
       }
     }
     return out;
-  }
-
-  private async push(root: string): Promise<void> {
-    this.setBusy(true, 'Pushing…');
-    try {
-      await vscode.window.withProgress({ location: vscode.ProgressLocation.Window, title: 'Pushing…' }, async () => {
-        const repo = this.api?.getRepository(vscode.Uri.file(root));
-        if (repo) {
-          const head = repo.state.HEAD;
-          if (head?.upstream) {
-            await repo.push();
-          } else {
-            const remote = repo.state.remotes.find((r) => r.name === 'origin') ?? repo.state.remotes[0];
-            if (!remote) throw new Error('No remote to push to. Add one with "git remote add".');
-            await repo.push(remote.name, head?.name, true);
-          }
-        } else {
-          await this.git.run(root, ['push']);
-        }
-      });
-      vscode.window.setStatusBarMessage('$(check) Pushed', 4000);
-    } finally {
-      this.setBusy(false);
-      await this.refresh();
-    }
   }
 
   async rollback(paths: string[]): Promise<void> {
@@ -779,6 +805,7 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
       return;
     }
     this.dialogRequest = { included, push };
+    this.pushDialog.closeModal(); // one modal window at a time
     if (await this.openDialogEditor(true)) return;
     this.dialogRequest = undefined;
 
@@ -894,7 +921,7 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
     if (this.dialog) this.postTo(this.dialog.client, { type: 'setMessage', message });
   }
 
-  async showTab(tab: 'changes' | 'log'): Promise<void> {
+  async showTab(tab: 'changes' | 'stash' | 'log'): Promise<void> {
     await vscode.commands.executeCommand(`${LocalChangesView.viewId}.focus`);
     if (this.panelClient) this.postTo(this.panelClient, { type: 'showTab', tab });
   }
@@ -1011,6 +1038,7 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
     for (const c of this.clients()) if (c.liveDiffTimer) clearTimeout(c.liveDiffTimer);
     this.dialog?.panel.dispose();
     this.diffWindow.dispose();
+    this.pushDialog.dispose();
     for (const d of [...this.repoDisposables, ...this.disposables]) d.dispose();
   }
 }

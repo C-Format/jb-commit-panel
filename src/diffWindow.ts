@@ -23,13 +23,15 @@ export interface DiffWindowHost {
   openFile(relPath: string): Promise<void>;
 }
 
-/** One commit compared to its first parent (a root commit: everything added). */
+/** One commit compared to its first parent (a root commit: everything added); also a stash. */
 export interface CommitDiff {
   hash: string;
   parent?: string;
   title: string;
   files: FileEntry[];
   selected?: string;
+  /** Stash with untracked files: where their content is (the stash's third parent). */
+  untrackedRev?: string;
 }
 
 export class DiffWindow implements vscode.Disposable {
@@ -175,20 +177,37 @@ export class DiffWindow implements vscode.Disposable {
     const root = this.host.root();
     const entry = c?.files.find((f) => f.path === relPath);
     if (!c || !root || !entry) return undefined;
-    const short = (h: string) => h.slice(0, 8);
-    const origPath = entry.origPath ?? entry.path;
-    const parent = entry.kind === 'added' ? undefined : c.parent;
-    const origLabel = parent ? `${short(parent)}  ${origPath}` : 'New file';
-    const modLabel = entry.kind === 'deleted' ? 'Deleted' : `${short(c.hash)}  ${entry.path}`;
-    const load = (rev: string, p: string) =>
-      this.host.git().showFile(root, rev, p, MAX_DIFF_BYTES).then((b) => b ?? Buffer.alloc(0));
-    return makeDiff({ requestId, path: relPath, origLabel, modLabel }, () => Promise.all([
-      parent ? load(parent, origPath) : Promise.resolve(Buffer.alloc(0)),
-      entry.kind === 'deleted' ? Promise.resolve(Buffer.alloc(0)) : load(c.hash, entry.path),
-    ]));
+    return revisionDiff(this.host.git(), root, entry, c.parent, c.hash, requestId, c.untrackedRev);
+  }
+
+  /** Closes the window when it is a modal one (another modal window is about to open). */
+  closeModal(): void {
+    if (this.modal) this.panel?.dispose();
   }
 
   dispose(): void {
     this.panel?.dispose();
   }
+}
+
+/**
+ * Diff of a file changed between two revisions: `parent` (none: the file is new) and `rev`.
+ * `untrackedRev` holds the content of unversioned files (the third parent of a stash).
+ */
+export function revisionDiff(
+  git: Git, root: string, entry: FileEntry, parent: string | null | undefined, rev: string, requestId: number,
+  untrackedRev?: string,
+): Promise<DiffMessage> {
+  const short = (h: string) => h.slice(0, 8);
+  const origPath = entry.origPath ?? entry.path;
+  const untracked = entry.kind === 'unversioned' && untrackedRev;
+  const from = entry.kind === 'added' || untracked ? undefined : parent ?? undefined;
+  const modRev = untracked ? untrackedRev : rev;
+  const origLabel = from ? `${short(from)}  ${origPath}` : 'New file';
+  const modLabel = entry.kind === 'deleted' ? 'Deleted' : `${short(rev)}  ${entry.path}`;
+  const load = (r: string, p: string) => git.showFile(root, r, p, MAX_DIFF_BYTES).then((b) => b ?? Buffer.alloc(0));
+  return makeDiff({ requestId, path: entry.path, origLabel, modLabel }, () => Promise.all([
+    from ? load(from, origPath) : Promise.resolve(Buffer.alloc(0)),
+    entry.kind === 'deleted' ? Promise.resolve(Buffer.alloc(0)) : load(modRev, entry.path),
+  ]));
 }

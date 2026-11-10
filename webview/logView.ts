@@ -4,7 +4,7 @@ import type {
   CommitDetails, FileEntry, IconRef, LogCommit, LogFilter, LogPickKind, RefsInfo, ToWebview,
 } from '../src/shared/protocol';
 import { ChangesTree } from './changesTree';
-import { $, attr, dragHandle, esc, icon, post, primaryMod, tb } from './dom';
+import { $, attr, dateFmt, dateTime, dragHandle, esc, icon, post, primaryMod, tb, timeFmt } from './dom';
 import { DOT_ROW, GraphBuilder, graphSvg, type GraphRow } from './graph';
 
 const PAGE = 1000;
@@ -49,10 +49,6 @@ interface BranchRow {
   depth: number;
   expanded: boolean;
 }
-
-const dateFmt = new Intl.DateTimeFormat(undefined, { day: '2-digit', month: '2-digit', year: 'numeric' });
-const timeFmt = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' });
-const dateTime = (t: number) => `${dateFmt.format(t * 1000)}, ${timeFmt.format(t * 1000)}`;
 
 export class LogView {
   private refs: RefsInfo | null = null;

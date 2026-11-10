@@ -1,6 +1,6 @@
 # JB Commit Panel
 
-A JetBrains-style **Git** tool window for VS Code: **Local Changes** with the diff right in the panel, a **Commit Changes** dialog, and a **Log** with the commit graph.
+A JetBrains-style **Git** tool window for VS Code: **Local Changes** with the diff right in the panel, **Commit Changes** and **Push Commits** dialogs, **Stash**, and a **Log** with the commit graph.
 
 ## Local Changes
 
@@ -14,15 +14,32 @@ The **Commit Changes** dialog opens above the whole window. Drag it by its title
 - the commit message, with message history (🕓);
 - Author, Amend commit and Sign-off commit;
 - the diff;
-- Cancel and Commit ∨ (Commit and Push… is in its menu).
+- Cancel and Commit ∨ (Commit and Push… is in its menu: it commits, then opens the Push dialog).
 
 Exactly the checked files are committed, whatever is staged in the index.
 
 Select several files with Shift-click or ⌘-click: Commit, Rollback, Add to VCS, Delete, Jump to Source and Copy Path then work on all of them, and Space checks or unchecks them together.
 
-The context menu of a file also has Rollback…, Show Diff in Editor, Jump to Source, Copy Path, Reveal in Finder / Explorer, **Add to VCS** for unversioned files, **Add to .gitignore** and **Delete…** (moves the file to the trash).
+The context menu of a file also has Rollback…, **Stash Changes…**, Show Diff in Editor, Jump to Source, Copy Path, Reveal in Finder / Explorer, **Add to VCS** for unversioned files, **Add to .gitignore** and **Delete…** (moves the file to the trash).
 
 Prefer the commit form inside the panel? Turn on **Use non-modal commit interface** (`jbCommitPanel.nonModalCommit`). Quick way to the setting: the panel's "…" menu → Open Settings.
+
+## Stash
+
+- **Stash Changes…** from the toolbar stashes all local changes, from the context menu only the selected files. Unversioned files are stashed too.
+- The Stash tab lists the stashes; open one to see its files, select a file to see its diff.
+- Apply, Pop, Drop, Unstash as Branch…, Show Diff and Clear All on the toolbar and in the context menu.
+
+## Push
+
+**Push…** (⇧⌘K anywhere except the text editor, where ⇧⌘K stays Delete Line) opens the **Push Commits** dialog above the whole window:
+
+- on the left, where the branch goes ("feature → origin : feature") and the commits to push. Click the remote to choose another one or to define one. Click the branch after it to push to another branch; a branch the remote doesn't have yet is marked New;
+- on the right, the files of the selected commit, or of all the commits when the branch row is selected. ⌘D or a double-click shows the diff below them;
+- Push tags: all of them, or the annotated ones on the pushed commits (Current Branch);
+- Cancel and Push ∨ (Force Push is in its menu; it asks first and uses `--force-with-lease`).
+
+⇧⌘K, then Enter pushes right away. A branch without an upstream starts tracking the branch it is pushed to. When the remote has commits your branch doesn't, the push is rejected: choose Merge or Rebase, and the push runs again. Push… is also in the context menu of a branch in the Log.
 
 ## Log
 
@@ -44,6 +61,7 @@ On Windows and Linux use Ctrl instead of ⌘ and Alt instead of ⌥.
 
 | Where | Keys | Action |
 |---|---|---|
+| Anywhere except the text editor | ⇧⌘K | Push…: the Push Commits dialog |
 | Git panel | ⌘K | Commit…: the dialog with the selected files |
 | Git panel | ⌥⌘K | The same, with Commit and Push… as the default button |
 | Changes list | ↑ ↓ ← → | Move, collapse, expand |
@@ -56,6 +74,10 @@ On Windows and Linux use Ctrl instead of ⌘ and Alt instead of ⌥.
 | Commit dialog | ⌘Enter | Commit |
 | Commit dialog | ⌥⌘K | Commit and Push |
 | Commit dialog | Esc or a click outside | Cancel; the message is kept for next time |
+| Push dialog | Enter, ⌘Enter | Push |
+| Push dialog | ⌘D, double-click | The diff of the selected file |
+| Push dialog | F4 | Jump to Source |
+| Push dialog | Esc or a click outside | Cancel |
 | Diff | F7, ⇧F7 | Next or previous change |
 | Log | ↑ ↓ PgUp PgDn | Select a commit |
 | Log | Enter, ⌘D, double-click | The commit's diff window |
@@ -66,7 +88,7 @@ On Windows and Linux use Ctrl instead of ⌘ and Alt instead of ⌥.
 
 ## Requirements
 
-VS Code 1.90 or newer and git. The commit dialog and the diff window open above the window in VS Code versions with modal editors (the `workbench.editor.useModal` setting); otherwise they open as editor tabs.
+VS Code 1.90 or newer and git. The commit and push dialogs and the diff window open above the window in VS Code versions with modal editors (the `workbench.editor.useModal` setting); otherwise they open as editor tabs. Push, fetch and pull go through VS Code's built-in Git extension, so they sign in the way VS Code does.
 
 ## License
 

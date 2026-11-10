@@ -2,6 +2,14 @@ import * as vscode from 'vscode';
 import { DiffWindow } from './diffWindow';
 import type { BranchTarget, CommitTarget } from './logActions';
 import { HEAD_SCHEME, LocalChangesView, type RowContext } from './panel';
+import { PushDialog } from './push';
+import type { PushTags, StashAction } from './shared/protocol';
+
+/** A stash or a file of a stash in the Stash tab (from `data-vscode-context`). */
+interface StashContext {
+  hash?: string;
+  path?: string;
+}
 
 export function activate(ctx: vscode.ExtensionContext): void {
   const view = new LocalChangesView(ctx);
@@ -22,6 +30,15 @@ export function activate(ctx: vscode.ExtensionContext): void {
       webviewOptions: { retainContextWhenHidden: true },
       supportsMultipleEditorsPerDocument: false,
     }),
+    vscode.window.registerCustomEditorProvider(PushDialog.viewType, view.pushDialog.provider, {
+      webviewOptions: { retainContextWhenHidden: true },
+      supportsMultipleEditorsPerDocument: false,
+    }),
+
+    // Push… (⇧⌘K): the Push Commits dialog of the current branch.
+    cmd('jbCommitPanel.push', () => view.pushDialog.show()),
+    // The Push button of the open dialog, without its webview (smoke test); not in package.json.
+    cmd('jbCommitPanel.pushDialog.push', (o?: { force?: boolean; tags?: PushTags }) => view.pushDialog.pushOpen(o)),
 
     // Context menu of a commit in the Log.
     cmd('jbCommitPanel.log.copyHash', (c: CommitTarget) => c?.hash && view.log.handle({ type: 'copy', text: c.hash })),
@@ -42,10 +59,17 @@ export function activate(ctx: vscode.ExtensionContext): void {
     cmd('jbCommitPanel.branch.newBranch', (b: BranchTarget) => b?.ref && view.actions.newBranch(b.ref)),
     cmd('jbCommitPanel.branch.merge', (b: BranchTarget) => view.actions.merge(b)),
     cmd('jbCommitPanel.branch.update', (b: BranchTarget) => view.actions.update(b)),
-    cmd('jbCommitPanel.branch.push', (b: BranchTarget) => view.actions.push(b)),
+    cmd('jbCommitPanel.branch.push', (b: BranchTarget) => b?.branchKind !== 'remote'
+      && view.pushDialog.show(b?.branchKind === 'head' || !b?.ref ? undefined : b.ref)),
     cmd('jbCommitPanel.branch.rename', (b: BranchTarget) => view.actions.rename(b)),
     cmd('jbCommitPanel.branch.delete', (b: BranchTarget) => view.actions.delete(b)),
     cmd('jbCommitPanel.log.fetch', () => view.actions.fetch()),
+
+    // Stash: Local Changes → Stash Changes…, and the context menu of the Stash tab.
+    cmd('jbCommitPanel.stashChanges', () => view.stash.stashChanges()),
+    cmd('jbCommitPanel.ctx.stash', (c: RowContext) => view.stash.stashChanges(view.filesForContext(c))),
+    ...(['apply', 'pop', 'drop', 'branch', 'showDiff'] as StashAction[]).map((action) =>
+      cmd(`jbCommitPanel.stash.${action}`, (c: StashContext) => c?.hash && view.stash.action(action, c.hash, c.path))),
 
     cmd('jbCommitPanel.refresh', () => {
       view.log.refresh();

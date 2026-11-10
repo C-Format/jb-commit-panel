@@ -166,8 +166,34 @@ async function main() {
     files: files.filter((f) => f.group === 'changes'),
   };
 
+  const stashes = [
+    { ref: 'stash@{0}', hash: 's0'.padEnd(40, '0'), parents: ['b1'.padEnd(40, '0'), 'i0'.padEnd(40, '0')], time: t0 - 3600, message: 'On master: черновик фильтров камер' },
+    { ref: 'stash@{1}', hash: 's1'.padEnd(40, '0'), parents: ['a1'.padEnd(40, '0'), 'i1'.padEnd(40, '0'), 'u1'.padEnd(40, '0')], time: t0 - 86400 * 2, message: 'WIP on feature/log: a1000000 Лог: граф коммитов и ветки во вкладке Log' },
+  ];
+
+  // Push Commits dialog: a branch with three commits (one a merge) and files under nested folders.
+  const pushCommits = [
+    mk('p3', ['p2'], 'frontend2: сборка и раздача Django на /spa2/', 0),
+    mk('p2', ['p1', 'r1'], "Merge remote-tracking branch 'origin/feature/spa-parallel' into feature/spa-parallel", 1),
+    mk('p1', ['r0'], 'frontend2: прототип нового интерфейса рядом с frontend', 2),
+  ];
+  const pushFiles = [
+    'frontend2/scripts/check-chunks.mjs', 'frontend2/src/api/cameras/actions.ts', 'frontend2/src/api/cameras/cameras.test.ts',
+    'frontend2/src/api/cameras/index.ts', 'frontend2/src/api/cameras/info.ts', 'frontend2/src/api/archive.test.ts',
+    'frontend2/src/api/archive.ts', 'frontend2/package.json', 'backend/spa2/views.py', 'backend/urls.py',
+  ].map((p) => ({ path: p, kind: p.startsWith('backend') ? 'modified' : 'added', group: 'changes', icon: icons.resolve(p, toUri) }) as FileEntry);
+  const push = {
+    all: pushFiles,
+    byCommit: { [pushCommits[0].hash]: pushFiles.slice(8), [pushCommits[1].hash]: [], [pushCommits[2].hash]: pushFiles.slice(0, 8) },
+    iconCss: icons.css([...pushFiles.map((f) => f.icon), folder.closed, folder.open], toUri),
+  };
+  const pushInfo = {
+    repoName: 'submarine', branch: 'feature/spa-parallel', remotes: ['origin'], remote: 'origin', target: 'feature/spa-parallel',
+    isNew: false, commits: pushCommits, more: false, remoteBranches: ['main', 'feature/spa-parallel', 'feature/log'],
+  };
+
   interface PageOptions {
-    view?: 'panel' | 'dialog' | 'diff';
+    view?: 'panel' | 'dialog' | 'diff' | 'push';
     /** Panel: JetBrains' non-modal commit interface (form and checkboxes in the panel). */
     nonModal?: boolean;
     /** Panel: persisted webview state. */
@@ -193,6 +219,8 @@ const UI = ${JSON.stringify(o.ui ?? {})};
 const INIT = ${JSON.stringify(o.init ?? null)};
 const DIFF = ${JSON.stringify(diff(0, ''))};
 const LOG = ${JSON.stringify(log)};
+const STASHES = ${JSON.stringify(stashes)};
+const PUSH = ${JSON.stringify(push)};
 window.__sent = [];
 window.acquireVsCodeApi = () => ({
   getState: () => UI,
@@ -207,6 +235,12 @@ window.acquireVsCodeApi = () => ({
     }
     if (m.type === 'requestDiff') window.postMessage({ ...DIFF, requestId: m.requestId, path: m.path, origLabel: '3e4bc481  ' + m.path }, '*');
     if (m.type === 'logRefsRequest') window.postMessage({ type: 'logRefs', refs: LOG.refs }, '*');
+    if (m.type === 'stashList') window.postMessage({ type: 'stashes', stashes: STASHES }, '*');
+    if (m.type === 'stashFilesRequest') window.postMessage({ type: 'stashFiles', hash: m.hash, files: m.hash === STASHES[0].hash ? LOG.files.slice(0, 3) : LOG.files.slice(3), iconCss: '' }, '*');
+    if (m.type === 'stashDiff') window.postMessage({ ...DIFF, pane: 'stash', requestId: m.requestId, path: m.path, origLabel: '3e4bc481  ' + m.path, modLabel: 'stash@{0}  ' + m.path }, '*');
+    if (m.type === 'pushSelect') setTimeout(() => window.postMessage({ type: 'pushFiles', key: m.key, files: m.key === 'all' ? PUSH.all : PUSH.byCommit[m.key] ?? [],
+      iconCss: PUSH.iconCss, folderIcon: STATE.folderIcon, folderOpenIcon: STATE.folderOpenIcon }, '*'), 10);
+    if (m.type === 'pushDiff') window.postMessage({ ...DIFF, requestId: m.requestId, path: m.path, origLabel: 'r1000000  ' + m.path, modLabel: 'p3000000  ' + m.path }, '*');
     if (m.type === 'logLoad') {
       const all = m.filter.branch === 'feature/log' ? LOG.commits.filter((c) => LOG.featureLog.includes(c.hash)) : LOG.commits;
       const commits = all.slice(m.skip, m.skip + m.count);
@@ -246,6 +280,7 @@ ${o.script ? `window.addEventListener('load', () => setTimeout(() => { ${o.scrip
   });
   const logUi = { tab: 'log', log: { branchesVisible: true, branchesWidth: 230, detailsWidth: 380, filesShare: 0.5, filesGroupByDir: true, branchesCollapsed: [], filter: { text: '', regex: false, matchCase: false } } };
   page('log', { ui: { ...base, ...logUi } });
+  page('stash', { ui: { ...base, tab: 'stash', stash: { leftWidth: 520, mode: 'unified', collapse: true, expanded: ['s0'.padEnd(40, '0')] } } });
   page('log-selected', { ui: { ...base, ...logUi }, script: `document.querySelector('.commit-row[data-i="3"]').dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));` });
   page('diffwin', {
     view: 'diff',
@@ -253,6 +288,12 @@ ${o.script ? `window.addEventListener('load', () => setTimeout(() => { ${o.scrip
       type: 'diffInit', title: 'a1000000  Лог: граф', files: files.filter((f) => f.group === 'changes'),
       selected: 'packaging/distribute_cameras.py', prefs: {}, iconCss: state.iconCss, folderIcon: folder.closed, folderOpenIcon: folder.open,
     },
+  });
+  page('push', { view: 'push', init: { type: 'pushInit', info: pushInfo, prefs: { pushTags: true, tagsMode: 'all' } } });
+  page('push-preview', {
+    view: 'push',
+    init: { type: 'pushInit', info: pushInfo, prefs: { pushTags: true, tagsMode: 'all', preview: true, mode: 'unified' } },
+    script: `document.querySelector('#pList .pcommit:last-child').click();`,
   });
   console.log(JSON.stringify({ outDir, palette, sampleIcon: files[2].icon, folder }, null, 1));
 }

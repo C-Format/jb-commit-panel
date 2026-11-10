@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.8.0
+
+- **Push Commits** dialog (⇧⌘K / Ctrl+Shift+K outside the text editor): the commits to push and their files with a diff preview, the remote and the target branch can be changed, Push tags (All or Current Branch), Push and Force Push (`--force-with-lease`).
+- A rejected push offers Merge or Rebase of the remote commits, then pushes again.
+- **Commit and Push…** and **Push…** on a branch in the Log open the Push Commits dialog.
+
+## 0.7.0
+
+- **Stash** tab: stashes with their files and the diff of the selected file; Apply, Pop, Drop, Unstash as Branch…, Show Diff, Clear All.
+- **Stash Changes…** in Local Changes: all changes from the toolbar, the selected files from the context menu, unversioned files included.
+
 ## 0.6.0
 
 - Multi-selection in the file trees: Shift-click, ⌘-click (Ctrl-click), Shift+arrows and ⌘A. Commit, Rollback, Add to VCS, Add to .gitignore, Delete, Jump to Source and Copy Path work on the whole selection; Space checks or unchecks all selected files.

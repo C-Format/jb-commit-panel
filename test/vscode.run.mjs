@@ -11,7 +11,10 @@ const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..')
 // Short base path: VS Code puts an IPC socket into --user-data-dir and sockets are limited to ~103 chars.
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'jbcp-')));
 
-/** A repository with a modified file, two unversioned ones and a branch "feat" one commit ahead. */
+/**
+ * A repository with a modified file, unversioned ones, a branch "feat" one commit ahead, and a
+ * remote "origin" (a bare repository next to it) that main is pushed to.
+ */
 function makeWorkspace(dir) {
   fs.mkdirSync(dir);
   const git = (...args) => execFileSync('git', args, { cwd: dir });
@@ -22,6 +25,9 @@ function makeWorkspace(dir) {
   fs.writeFileSync(path.join(dir, 'a.txt'), 'a\n');
   git('add', '-A');
   git('commit', '-qm', 'init');
+  execFileSync('git', ['init', '-q', '--bare', `${dir}-remote.git`]);
+  git('remote', 'add', 'origin', `${dir}-remote.git`);
+  git('push', '-q', '-u', 'origin', 'main');
   git('checkout', '-q', '-b', 'feat');
   fs.writeFileSync(path.join(dir, 'feat.txt'), 'feat\n');
   git('add', 'feat.txt');

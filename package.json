@@ -1,8 +1,8 @@
 {
   "name": "jb-commit-panel",
   "displayName": "JB Commit Panel",
-  "description": "JetBrains-style Git tool window: Local Changes with the diff in the panel, a Commit Changes dialog, and a Log with the commit graph, branches and filters.",
-  "version": "0.6.0",
+  "description": "JetBrains-style Git tool window: Local Changes with the diff in the panel, Commit Changes and Push Commits dialogs, Stash, and a Log with the commit graph, branches and filters.",
+  "version": "0.8.0",
   "publisher": "DrFormat",
   "license": "MIT",
   "icon": "resources/icon.png",
@@ -62,6 +62,12 @@
         "displayName": "Commit Diff",
         "selector": [{ "filenamePattern": "*.jbcp-diff-window" }],
         "priority": "option"
+      },
+      {
+        "viewType": "jbCommitPanel.pushDialog",
+        "displayName": "Push Commits",
+        "selector": [{ "filenamePattern": "*.jbcp-push-dialog" }],
+        "priority": "option"
       }
     ],
     "configuration": {
@@ -77,6 +83,7 @@
     "commands": [
       { "command": "jbCommitPanel.refresh", "title": "Refresh", "category": "JB Commit Panel", "icon": "$(refresh)" },
       { "command": "jbCommitPanel.commit", "title": "Commit…", "category": "JB Commit Panel" },
+      { "command": "jbCommitPanel.push", "title": "Push…", "category": "JB Commit Panel", "icon": "$(repo-push)" },
       { "command": "jbCommitPanel.openSettings", "title": "Open Settings", "category": "JB Commit Panel" },
       { "command": "jbCommitPanel.ctx.commitFile", "title": "Commit File…" },
       { "command": "jbCommitPanel.ctx.commitFiles", "title": "Commit Files…" },
@@ -109,7 +116,22 @@
       { "command": "jbCommitPanel.branch.update", "title": "Update" },
       { "command": "jbCommitPanel.branch.push", "title": "Push…" },
       { "command": "jbCommitPanel.branch.rename", "title": "Rename…" },
-      { "command": "jbCommitPanel.branch.delete", "title": "Delete" }
+      { "command": "jbCommitPanel.branch.delete", "title": "Delete" },
+      { "command": "jbCommitPanel.stashChanges", "title": "Stash Changes…", "category": "JB Commit Panel" },
+      { "command": "jbCommitPanel.ctx.stash", "title": "Stash Changes…" },
+      { "command": "jbCommitPanel.stash.apply", "title": "Apply Stash" },
+      { "command": "jbCommitPanel.stash.pop", "title": "Pop Stash" },
+      { "command": "jbCommitPanel.stash.branch", "title": "Unstash as Branch…" },
+      { "command": "jbCommitPanel.stash.showDiff", "title": "Show Diff" },
+      { "command": "jbCommitPanel.stash.drop", "title": "Drop Stash…" }
+    ],
+    "keybindings": [
+      {
+        "command": "jbCommitPanel.push",
+        "key": "ctrl+shift+k",
+        "mac": "cmd+shift+k",
+        "when": "!editorTextFocus"
+      }
     ],
     "menus": {
       "commandPalette": [
@@ -143,7 +165,13 @@
         { "command": "jbCommitPanel.branch.update", "when": "false" },
         { "command": "jbCommitPanel.branch.push", "when": "false" },
         { "command": "jbCommitPanel.branch.rename", "when": "false" },
-        { "command": "jbCommitPanel.branch.delete", "when": "false" }
+        { "command": "jbCommitPanel.branch.delete", "when": "false" },
+        { "command": "jbCommitPanel.ctx.stash", "when": "false" },
+        { "command": "jbCommitPanel.stash.apply", "when": "false" },
+        { "command": "jbCommitPanel.stash.pop", "when": "false" },
+        { "command": "jbCommitPanel.stash.branch", "when": "false" },
+        { "command": "jbCommitPanel.stash.showDiff", "when": "false" },
+        { "command": "jbCommitPanel.stash.drop", "when": "false" }
       ],
       "view/title": [
         { "command": "jbCommitPanel.refresh", "when": "view == jbCommitPanel.localChanges", "group": "navigation" },
@@ -181,7 +209,13 @@
         { "command": "jbCommitPanel.branch.update", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection == 'branch' && branchKind != 'remote'", "group": "3_sync@1" },
         { "command": "jbCommitPanel.branch.push", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection == 'branch' && branchKind != 'remote'", "group": "3_sync@2" },
         { "command": "jbCommitPanel.branch.rename", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection == 'branch' && branchKind == 'local'", "group": "4_edit@1" },
-        { "command": "jbCommitPanel.branch.delete", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection == 'branch' && branchKind != 'head' && !current", "group": "4_edit@2" }
+        { "command": "jbCommitPanel.branch.delete", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection == 'branch' && branchKind != 'head' && !current", "group": "4_edit@2" },
+        { "command": "jbCommitPanel.ctx.stash", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection =~ /^(file|node)$/", "group": "1_vcs@3" },
+        { "command": "jbCommitPanel.stash.apply", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection == 'stash'", "group": "1_apply@1" },
+        { "command": "jbCommitPanel.stash.pop", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection == 'stash'", "group": "1_apply@2" },
+        { "command": "jbCommitPanel.stash.branch", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection == 'stash'", "group": "1_apply@3" },
+        { "command": "jbCommitPanel.stash.showDiff", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection =~ /^stash(File)?$/", "group": "2_diff@1" },
+        { "command": "jbCommitPanel.stash.drop", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection == 'stash'", "group": "3_drop@1" }
       ]
     }
   },

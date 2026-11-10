@@ -86,6 +86,59 @@ exports.run = async () => {
     await vscode.commands.executeCommand('jbCommitPanel.ctx.addToGitignore', { webviewSection: 'file', path: 'junk.log', group: 'unversioned' });
     const ignore = fs.existsSync(path.join(ws, '.gitignore')) ? fs.readFileSync(path.join(ws, '.gitignore'), 'utf8') : '';
     check('Add to .gitignore', ignore === '/junk.log\n' && !/junk\.log/.test(git('status', '--porcelain')), ignore);
+
+    // Stash: made with git, then Apply, Show Diff and Pop through the Stash tab's commands.
+    const aText = () => fs.readFileSync(path.join(ws, 'a.txt'), 'utf8');
+    git('stash', 'push', '-m', 'itest stash', '--', 'a.txt');
+    const stashHash = git('rev-parse', 'stash@{0}').trim();
+    const stashCount = () => git('stash', 'list').split('\n').filter(Boolean).length;
+    await vscode.commands.executeCommand('jbCommitPanel.stash.apply', { hash: stashHash });
+    check('Apply Stash brings the changes back and keeps the stash', aText() === 'a\nb\n' && stashCount() === 1, [aText(), stashCount()]);
+    git('checkout', '--', 'a.txt');
+    await vscode.commands.executeCommand('jbCommitPanel.stash.showDiff', { hash: stashHash });
+    await sleep(2000);
+    const stashTabs = vscode.window.tabGroups.all.flatMap((g) => g.tabs.filter((t) => t.label === 'stash@{0}  On main: itest stash'));
+    check('Stash → Show Diff opens the diff window of the stash', stashTabs.length === 1, vscode.window.tabGroups.all.map((g) => g.tabs.map((t) => t.label)));
+    if (modal) await vscode.commands.executeCommand('workbench.action.closeModalEditor');
+    await vscode.commands.executeCommand('jbCommitPanel.stash.pop', { hash: stashHash });
+    check('Pop Stash applies it and removes it', aText() === 'a\nb\n' && stashCount() === 0, [aText(), stashCount()]);
+
+    // Push… (⇧⌘K): the Push Commits dialog; its Push sends the branch to the remote (a bare repository).
+    git('commit', '-q', '-m', 'itest push', '--', 'a.txt');
+    const remoteDir = git('remote', 'get-url', 'origin').trim();
+    const remoteRev = (ref) => {
+      try {
+        return cp.execFileSync('git', ['rev-parse', '--verify', '--quiet', ref], { cwd: remoteDir, encoding: 'utf8' }).trim();
+      } catch {
+        return '';
+      }
+    };
+    const pushTabs = () => vscode.window.tabGroups.all.flatMap((g) =>
+      g.tabs.filter((t) => t.label.startsWith('Push Commits to ')).map(() => g.viewColumn));
+    await vscode.commands.executeCommand('jbCommitPanel.push');
+    await sleep(2500);
+    tabs = pushTabs();
+    check('Push… opens the Push Commits dialog', tabs.length === 1, vscode.window.tabGroups.all.map((g) => g.tabs.map((t) => t.label)));
+    if (modal) check('…as a modal window', tabs[0] !== 1, tabs);
+    const pushed = await vscode.commands.executeCommand('jbCommitPanel.pushDialog.push', {});
+    await sleep(500);
+    check('Push sends the branch to the remote and closes the dialog',
+      pushed === true && remoteRev('main') === git('rev-parse', 'HEAD').trim() && pushTabs().length === 0, [pushed, remoteRev('main'), pushTabs()]);
+
+    // Branches pane → Push… on a branch without an upstream: a new branch on the remote that it then
+    // tracks; Push tags "All" takes the tags along.
+    git('branch', 'itest-new', 'feat');
+    git('tag', 'itest-tag', 'feat');
+    await vscode.commands.executeCommand('jbCommitPanel.branch.push', { ref: 'itest-new', branchKind: 'local', current: false });
+    await sleep(2000);
+    check('Push… of another branch opens the dialog for it', pushTabs().length === 1, vscode.window.tabGroups.all.map((g) => g.tabs.map((t) => t.label)));
+    await vscode.commands.executeCommand('jbCommitPanel.pushDialog.push', { tags: 'all' });
+    let upstream = '';
+    try {
+      upstream = git('rev-parse', '--abbrev-ref', 'itest-new@{upstream}').trim();
+    } catch { /* none */ }
+    check('A new branch is pushed and then tracks it', remoteRev('itest-new') === git('rev-parse', 'feat').trim() && upstream === 'origin/itest-new', [remoteRev('itest-new'), upstream]);
+    check('Push tags: All pushes the tags', remoteRev('refs/tags/itest-tag') !== '', remoteRev('refs/tags/itest-tag'));
   } catch (e) {
     check('no exceptions', false, String(e?.stack ?? e));
   } finally {

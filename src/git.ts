@@ -2,7 +2,7 @@
 import { spawn } from 'node:child_process';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
-import type { CommitDetails, FileEntry, FileKind, GroupId, LogCommit, RefsInfo } from './shared/protocol';
+import type { CommitDetails, FileEntry, FileKind, GroupId, LogCommit, RefsInfo, StashEntry } from './shared/protocol';
 
 export class GitError extends Error {
   constructor(message: string, readonly stderr: string, readonly exitCode: number | null) {
@@ -336,6 +336,159 @@ export class Git {
     }
   }
 
+  async rebase(root: string, onto: string): Promise<void> {
+    // Local changes are stashed and put back afterwards, like the JetBrains update does.
+    await this.run(root, ['rebase', '--autostash', onto]);
+  }
+
+  async rebaseAbort(root: string): Promise<void> {
+    await this.run(root, ['rebase', '--abort']);
+  }
+
+  // ------------------------------------------------------------ push
+
+  async remotes(root: string): Promise<string[]> {
+    try {
+      return (await this.text(root, ['remote'])).split('\n').map((r) => r.trim()).filter(Boolean);
+    } catch {
+      return [];
+    }
+  }
+
+  async addRemote(root: string, name: string, url: string): Promise<void> {
+    await this.run(root, ['remote', 'add', name, url]);
+  }
+
+  /** The branch a local branch tracks: its remote and the branch name there (null without one). */
+  async upstreamOf(root: string, branch: string): Promise<{ remote: string; branch: string } | null> {
+    const config = async (key: string) => (await this.text(root, ['config', '--get', key]).catch(() => '')).trim();
+    const [remote, merge] = await Promise.all([config(`branch.${branch}.remote`), config(`branch.${branch}.merge`)]);
+    if (!remote || remote === '.' || !merge.startsWith('refs/heads/')) return null;
+    return { remote, branch: merge.slice('refs/heads/'.length) };
+  }
+
+  /** Branches of a remote as its remote-tracking branches know them ("main", "feature/x"). */
+  async remoteBranches(root: string, remote: string): Promise<string[]> {
+    const prefix = `refs/remotes/${remote}/`;
+    const out = await this.text(root, ['for-each-ref', '--format=%(refname)', `refs/remotes/${remote}`]).catch(() => '');
+    return out.split('\n')
+      .filter((r) => r.startsWith(prefix) && r !== `${prefix}HEAD`)
+      .map((r) => r.slice(prefix.length));
+  }
+
+  /**
+   * What pushing a local branch to `remote`/`target` sends: the commits the remote-tracking branch
+   * doesn't have, newest first. For a target the remote doesn't have yet (`isNew`) it is the commits
+   * none of the remote's branches have. `base` is where the changes of all of them start from
+   * (null: an empty tree, the commits go down to the first one).
+   */
+  async outgoing(root: string, branch: string, remote: string, target: string, max = 1000): Promise<Outgoing> {
+    const verify = (rev: string) => this.text(root, ['rev-parse', '--verify', '--quiet', `${rev}^{commit}`])
+      .then((s) => s.trim(), () => '');
+    const tip = await verify(`refs/heads/${branch}`);
+    if (!tip) throw new Error(`${branch} has no commits to push`);
+    const remoteHash = await verify(`refs/remotes/${remote}/${target}`);
+    const range = remoteHash ? [`${remoteHash}..${tip}`] : [tip, '--not', `--remotes=${remote}`];
+    const commits = parseLog(await this.text(root, [
+      'log', '--topo-order', '--no-color', `--format=${LOG_FORMAT}`, `--max-count=${max + 1}`, ...range, '--',
+    ]));
+    const more = commits.length > max;
+    if (more) commits.length = max;
+    let base: string | null;
+    if (remoteHash) {
+      // A remote that went its own way: only what this branch adds since they parted.
+      base = (await this.text(root, ['merge-base', remoteHash, tip]).catch(() => '')).trim() || null;
+    } else {
+      base = commits.length ? commits[commits.length - 1].parents[0] ?? null : tip;
+    }
+    return { tip, isNew: !remoteHash, commits, more, base };
+  }
+
+  /** Files changed from `base` to `tip`; a null base is an empty tree (everything added). */
+  async rangeChanges(root: string, base: string | null, tip: string): Promise<FileEntry[]> {
+    const from = base ?? (await this.text(root, ['hash-object', '-t', 'tree', '--stdin'])).trim();
+    return parseNameStatus(await this.text(root, ['diff-tree', '-r', '-z', '--no-commit-id', '--name-status', '-M', from, tip]));
+  }
+
+  /** Annotated tags on these commits: the ones `git push --follow-tags` would take along. */
+  async annotatedTagsAt(root: string, commits: Set<string>): Promise<string[]> {
+    if (!commits.size) return [];
+    const out = await this.text(root, ['for-each-ref', '--format=%(objecttype)%00%(*objectname)%00%(refname)', 'refs/tags']).catch(() => '');
+    return out.split('\n')
+      .map((line) => line.split('\0'))
+      .filter(([type, peeled, ref]) => type === 'tag' && commits.has(peeled) && ref?.startsWith('refs/tags/'))
+      .map(([, , ref]) => ref.slice('refs/tags/'.length));
+  }
+
+  /** `git push` without VS Code's sign-in (when its git extension is not available). */
+  async push(root: string, remote: string, refspec: string, opts: { setUpstream?: boolean; forceWithLease?: boolean } = {}): Promise<void> {
+    const args = ['push'];
+    if (opts.forceWithLease) args.push('--force-with-lease');
+    if (opts.setUpstream) args.push('--set-upstream');
+    await this.run(root, [...args, remote, refspec]);
+  }
+
+  // ------------------------------------------------------------ stash
+
+  async stashList(root: string): Promise<StashEntry[]> {
+    let out: string;
+    try {
+      out = await this.text(root, ['stash', 'list', '--format=%x1e%gd%x1f%H%x1f%P%x1f%at%x1f%gs']);
+    } catch {
+      return [];
+    }
+    return out.split('\x1e').map((r) => r.trim()).filter(Boolean).map((r) => {
+      const [ref, hash, parents, time, ...message] = r.split('\x1f');
+      return { ref, hash, parents: parents ? parents.split(' ') : [], time: Number(time), message: message.join('\x1f') };
+    });
+  }
+
+  /**
+   * Files of a stash compared to the commit it was made on. Untracked files stashed with
+   * --include-untracked live in the stash's third parent and come back as unversioned.
+   */
+  async stashFiles(root: string, stash: StashEntry): Promise<FileEntry[]> {
+    const [base, , untracked] = stash.parents;
+    const files = parseNameStatus(await this.text(root, ['diff-tree', '-r', '-z', '--no-commit-id', '--name-status', '-M', base, stash.hash]));
+    if (untracked) {
+      const out = await this.text(root, ['ls-tree', '-r', '-z', '--name-only', untracked]);
+      for (const p of out.split('\0').filter(Boolean)) files.push({ path: p, kind: 'unversioned', group: 'changes' });
+    }
+    return files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  }
+
+  /** `git stash push`: everything, or only `paths`; unversioned files only with `includeUntracked`. */
+  async stashPush(root: string, opts: { message?: string; paths?: string[]; includeUntracked?: boolean; keepIndex?: boolean }): Promise<void> {
+    const args = ['--literal-pathspecs', 'stash', 'push'];
+    if (opts.includeUntracked) args.push('--include-untracked');
+    if (opts.keepIndex) args.push('--keep-index');
+    if (opts.message) args.push('-m', opts.message);
+    if (opts.paths?.length) {
+      args.push('--pathspec-from-file=-', '--pathspec-file-nul');
+      await this.run(root, args, { input: opts.paths.join('\0') });
+    } else {
+      await this.run(root, args);
+    }
+  }
+
+  /** Apply (or pop) a stash; `index` also restores what was staged. */
+  async stashApply(root: string, ref: string, pop: boolean, index = false): Promise<void> {
+    await this.run(root, ['stash', pop ? 'pop' : 'apply', ...(index ? ['--index'] : []), ref]);
+  }
+
+  async stashDrop(root: string, ref: string): Promise<void> {
+    await this.run(root, ['stash', 'drop', ref]);
+  }
+
+  async stashClear(root: string): Promise<void> {
+    await this.run(root, ['stash', 'clear']);
+  }
+
+  /** A new branch at the stash's commit with the stash applied (and dropped if it applied cleanly). */
+  async stashBranch(root: string, name: string, ref: string): Promise<void> {
+    await this.run(root, ['stash', 'branch', name, ref]);
+  }
+
   /** Paths with unresolved conflicts (after a merge, cherry-pick or revert stopped). */
   async conflicts(root: string): Promise<string[]> {
     const out = await this.text(root, ['diff', '--name-only', '--diff-filter=U', '-z']);
@@ -443,6 +596,20 @@ export interface CommitOptions {
   signOff?: boolean;
   /** Override the author: "Name <email>" (git commit --author). */
   author?: string;
+}
+
+/** Commits a push would send (Git.outgoing). */
+export interface Outgoing {
+  /** The local branch's commit. */
+  tip: string;
+  /** The target branch isn't on the remote yet. */
+  isNew: boolean;
+  /** Newest first. */
+  commits: LogCommit[];
+  /** There are more than `commits`. */
+  more: boolean;
+  /** Where the changes of all the commits start from; null is an empty tree. */
+  base: string | null;
 }
 
 export interface LogQuery {

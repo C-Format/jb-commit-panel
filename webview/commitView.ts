@@ -409,6 +409,10 @@ export function startDialog(): void {
       e.preventDefault();
       e.stopPropagation();
       doCommit(true);
+    } else if (primaryMod(e) && e.shiftKey && e.code === 'KeyK') {
+      // ⇧⌘K (Push…) waits until the commit dialog is closed, as over a JetBrains modal dialog.
+      e.preventDefault();
+      e.stopPropagation();
     } else if (e.key === 'F7') {
       e.preventDefault();
       if (e.shiftKey) diff.prev();

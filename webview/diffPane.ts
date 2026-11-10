@@ -22,6 +22,8 @@ export interface DiffHost {
   files(): FileEntry[];
   /** ← →: select this file in the tree (which then asks the pane to show it). */
   gotoFile(file: FileEntry): void;
+  /** Asks for a diff another way than `requestDiff` of the working tree (e.g. a file of a stash). */
+  fetch?(path: string, requestId: number): void;
 }
 
 const btn = (act: string, codicon: string, title: string) =>
@@ -113,7 +115,8 @@ export class DiffPane {
     this.timer = window.setTimeout(() => {
       const requestId = ++this.seq;
       if (this.current?.path === path) this.current.requestId = requestId;
-      post({ type: 'requestDiff', requestId, path });
+      if (this.host.fetch) this.host.fetch(path, requestId);
+      else post({ type: 'requestDiff', requestId, path });
     }, 30);
   }
 

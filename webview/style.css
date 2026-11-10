@@ -802,3 +802,103 @@ body[data-view="diff"] {
 .dw-files { width: var(--list-width, 260px); flex: none; min-width: 0; display: flex; flex-direction: column; }
 .dw-toolbar { flex: none; display: flex; align-items: center; gap: 2px; height: 38px; padding: 0 6px; }
 .dw-diff { border-left: 1px solid var(--border); }
+
+/* ------------------------------------------------------------ Push Commits dialog */
+
+body[data-view="push"] {
+  background: var(--vscode-editorWidget-background, var(--vscode-panel-background, var(--vscode-editor-background)));
+}
+/* Commits | files on top, the diff preview below (when shown), Push tags and the buttons at the bottom. */
+.push {
+  height: 100%;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) 0 0 auto;
+  padding: 10px 16px 0;
+}
+.push.no-preview .push-split, .push.no-preview .push-diff { display: none; }
+/* Fixed rows: a hidden preview must not pull the buttons up into its row. */
+.push-top { grid-row: 1; }
+.push-split { grid-row: 2; }
+.push-diff { grid-row: 3; }
+.push-foot { grid-row: 4; }
+.push-top {
+  min-height: 0;
+  display: flex;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  overflow: hidden;
+}
+.push-commits { width: var(--list-width, 340px); flex: none; min-width: 0; display: flex; flex-direction: column; }
+.push-files { flex: 1; min-width: 0; display: flex; flex-direction: column; border-left: 1px solid var(--border); }
+.push-list { flex: 1; overflow: auto; padding: 4px 0; outline: none; }
+.prow {
+  height: var(--row-height);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 8px;
+  margin: 0 4px;
+  border-radius: 4px;
+  white-space: nowrap;
+  cursor: default;
+  user-select: none;
+}
+.prow[data-key]:hover { background: var(--vscode-list-hoverBackground); }
+.prow.selected, .prow.selected:hover { background: var(--vscode-list-inactiveSelectionBackground); }
+.push-list:focus .prow.selected {
+  background: var(--vscode-list-activeSelectionBackground);
+  color: var(--vscode-list-activeSelectionForeground);
+}
+.pcommit, .pnote { padding-left: 26px; }
+.pc-subject { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.pbranch > * { flex: none; }
+.pb-link {
+  color: var(--vscode-textLink-foreground);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.pb-link:hover { color: var(--vscode-textLink-activeForeground, var(--vscode-textLink-foreground)); }
+.push-list:focus .prow.selected .pb-link { color: inherit; }
+.pb-new { margin-left: 6px; color: var(--vscode-gitDecoration-addedResourceForeground); }
+.pbranch > .pb-input {
+  flex: 0 1 240px;
+  min-width: 80px;
+  height: 20px;
+  padding: 0 4px;
+  border: 1px solid var(--vscode-focusBorder);
+  border-radius: 3px;
+  background: var(--vscode-input-background);
+  color: var(--vscode-input-foreground);
+  font: inherit;
+  outline: none;
+}
+.pnote { color: var(--muted); }
+.pnote.error { color: var(--vscode-errorForeground); white-space: normal; height: auto; min-height: var(--row-height); padding-top: 3px; padding-bottom: 3px; }
+.push-split { position: relative; cursor: row-resize; }
+.push-split::after { content: ''; position: absolute; left: 0; right: 0; top: 3px; height: 2px; }
+.push-split:hover::after, .push-split:active::after { background: var(--vscode-sash-hoverBorder, var(--vscode-focusBorder)); }
+.push-diff { min-height: 0; min-width: 0; display: flex; flex-direction: column; }
+.push .diff-toolbar { margin: 0; }
+.push .diff-body { border: 1px solid var(--border); border-top: none; }
+.push-foot { min-width: 0; display: flex; align-items: center; gap: 8px; padding: 10px 0 12px; }
+.push-foot .btn { height: 28px; }
+#pCancel { min-width: 84px; }
+.push-foot select {
+  height: 26px;
+  min-width: 140px;
+  padding: 0 6px;
+  border-radius: 4px;
+  border: 1px solid var(--vscode-dropdown-border, var(--border));
+  background: var(--vscode-dropdown-background);
+  color: var(--vscode-dropdown-foreground);
+  font: inherit;
+}
+.push-foot select:disabled { opacity: 0.5; }
+
+/* ------------------------------------------------------------ Stash tab */
+
+.stash-row .icon.codicon { color: var(--muted); }
+.stash-row .name { color: var(--vscode-foreground); }
+.row.note { cursor: default; }
+.row.note:hover { background: none; }

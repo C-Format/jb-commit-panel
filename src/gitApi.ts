@@ -17,10 +17,14 @@ export interface RepositoryState {
   readonly onDidChange: vscode.Event<void>;
 }
 
+/** `ForcePushMode.ForceWithLease` of the API: `git push --force-with-lease`. */
+export const FORCE_WITH_LEASE = 1;
+
 export interface Repository {
   readonly rootUri: vscode.Uri;
   readonly state: RepositoryState;
-  push(remoteName?: string, branchName?: string, setUpstream?: boolean): Promise<void>;
+  /** `git push [--force-with-lease] [-u] <remote> <refspec>`: `branchName` goes to git as is. */
+  push(remoteName?: string, branchName?: string, setUpstream?: boolean, force?: number): Promise<void>;
   /** `git fetch` with VS Code's credentials. */
   fetch(options?: { remote?: string; ref?: string; all?: boolean; prune?: boolean }): Promise<void>;
   fetch(remote?: string, ref?: string): Promise<void>;
