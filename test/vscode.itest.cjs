@@ -238,6 +238,11 @@ exports.run = async () => {
     tabs = diffWindow('Changes in 2 commits');
     check('Show Diff of several commits opens their changes together', tabs.length === 1 && (!modal || tabs[0] !== 1), labels());
     if (modal) await vscode.commands.executeCommand('workbench.action.closeModalEditor');
+    await vscode.commands.executeCommand('jbCommitPanel.log.compareVersions', { hash: s3, hashes: [s3, s1] });
+    await sleep(2000);
+    tabs = diffWindow(`${s1.slice(0, 8)} ↔ ${s3.slice(0, 8)}`);
+    check('Compare Versions of two commits opens the diff from the lower one to the upper one', tabs.length === 1 && (!modal || tabs[0] !== 1), labels());
+    if (modal) await vscode.commands.executeCommand('workbench.action.closeModalEditor');
     pending = vscode.commands.executeCommand('jbCommitPanel.log.squashCommits', { hash: s3, hashes: [s3, s1] });
     await sleep(2000);
     const squashTab = dialogTab('Squash Commits');

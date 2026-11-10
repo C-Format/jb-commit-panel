@@ -2,7 +2,7 @@
   "name": "jb-commit-panel",
   "displayName": "JB Commit Panel",
   "description": "JetBrains-style Git tool window: Local Changes with the diff in the panel, Commit Changes and Push Commits dialogs, Stash, and a Log with the commit graph, branches and filters.",
-  "version": "0.14.0",
+  "version": "0.15.0",
   "publisher": "DrFormat",
   "license": "MIT",
   "icon": "resources/icon.png",
@@ -114,6 +114,7 @@
       { "command": "jbCommitPanel.log.copyHashes", "title": "Copy Revision Numbers" },
       { "command": "jbCommitPanel.log.showDiff", "title": "Show Diff" },
       { "command": "jbCommitPanel.log.compareLocal", "title": "Compare with Local" },
+      { "command": "jbCommitPanel.log.compareVersions", "title": "Compare Versions" },
       { "command": "jbCommitPanel.ctx.addToGitignore", "title": "Add to .gitignore" },
       { "command": "jbCommitPanel.ctx.delete", "title": "Delete…" },
       { "command": "jbCommitPanel.log.createPatch", "title": "Create Patch…" },
@@ -216,7 +217,8 @@
         { "command": "jbCommitPanel.log.squashCommits", "when": "false" },
         { "command": "jbCommitPanel.log.fixup", "when": "false" },
         { "command": "jbCommitPanel.log.squashInto", "when": "false" },
-        { "command": "jbCommitPanel.log.pushUpTo", "when": "false" }
+        { "command": "jbCommitPanel.log.pushUpTo", "when": "false" },
+        { "command": "jbCommitPanel.log.compareVersions", "when": "false" }
       ],
       "view/title": [
         { "command": "jbCommitPanel.refresh", "when": "view == jbCommitPanel.localChanges", "group": "navigation" },
@@ -238,6 +240,7 @@
         { "command": "jbCommitPanel.log.copyHashes", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection == 'commit' && multi", "group": "1_copy@1" },
         { "command": "jbCommitPanel.log.showDiff", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection == 'commit'", "group": "2_diff@1" },
         { "command": "jbCommitPanel.log.compareLocal", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection == 'commit' && !multi", "group": "2_diff@2" },
+        { "command": "jbCommitPanel.log.compareVersions", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection == 'commit' && pair", "group": "2_diff@2" },
         { "command": "jbCommitPanel.ctx.delete", "when": "webviewId =~ /^jbCommitPanel\\.(localChanges|commitDialog)$/ && webviewSection =~ /^(file|node)$/", "group": "4_add@0" },
         { "command": "jbCommitPanel.ctx.addToGitignore", "when": "webviewId =~ /^jbCommitPanel\\.(localChanges|commitDialog)$/ && webviewSection =~ /^(file|node)$/ && group == 'unversioned'", "group": "4_add@2" },
         { "command": "jbCommitPanel.log.createPatch", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection == 'commit'", "group": "1_copy@2" },

@@ -620,6 +620,8 @@ try {
     key(list, { key: 'ArrowUp', shiftKey: true });
     await wait(300);
     const arrows = { rows: selectedRows(), sel: sent('logSelect').at(-1) };
+    row(2).dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }));
+    const pairCtx = JSON.parse(row(2).dataset.vscodeContext);
     key(list, { key: 'a', code: 'KeyA', metaKey: true });
     await wait(300);
     const rendered = document.querySelectorAll('.commit-row').length;
@@ -635,7 +637,7 @@ try {
     row(0).dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }));
     const single = { rows: selectedRows(), ctx: JSON.parse(row(0).dataset.vscodeContext), sel: sent('logSelect').at(-1) };
     return {
-      range, added, ctx, removed, leadOut, copied: dt.getData('text/plain'), diff, f2, arrows, all, many, single,
+      range, added, ctx, removed, leadOut, copied: dt.getData('text/plain'), diff, f2, arrows, pairCtx, all, many, single,
       hashes: [0, 1, 2, 3, 4, 5, 6].map(hashOf),
     };
   })()`);
@@ -645,7 +647,9 @@ try {
   check('log: several commits show their files together and each one\'s details', r.range.files === 3 && r.range.infos.length === 3, r.range);
   check('log: ⌘-click adds a commit', JSON.stringify(r.added.rows) === '[1,2,3,5]' && r.added.hashes?.length === 4, r.added);
   check('log: the context menu of a selected row gets the whole selection', r.ctx.multi === true
-    && JSON.stringify(r.ctx.hashes) === JSON.stringify([H[1], H[2], H[3], H[5]]) && r.ctx.merge === true, r.ctx);
+    && JSON.stringify(r.ctx.hashes) === JSON.stringify([H[1], H[2], H[3], H[5]]) && r.ctx.merge === true && r.ctx.pair === false, r.ctx);
+  check('log: exactly two selected commits are a pair for Compare Versions', r.pairCtx.pair === true && r.pairCtx.multi === true
+    && JSON.stringify(r.pairCtx.hashes) === JSON.stringify([H[2], H[3]]), r.pairCtx);
   check('log: ⌘-click on a selected commit takes it out', JSON.stringify(r.removed.rows) === '[1,2,5]' && r.removed.hashes?.length === 3, r.removed);
   check('log: taking out the focused one of two leaves the other one selected and shown', JSON.stringify(r.leadOut.rows) === '[4]'
     && r.leadOut.sel?.hash === H[4] && !r.leadOut.sel?.hashes && r.leadOut.files === 6, r.leadOut);

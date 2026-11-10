@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.15.0
+
+- Log: **Compare Versions** for two selected commits opens the diff window with the changes from the lower one to the upper one. They can be on different branches.
+
 ## 0.14.0
 
 - Log, commits: **Push All up to Here…** opens the Push Commits dialog for the commits of the current branch up to the selected one; the newer ones stay local. A branch new on the remote then tracks it, as with a normal push.

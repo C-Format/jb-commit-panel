@@ -1098,6 +1098,23 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
     });
   }
 
+  /**
+   * Compare Versions (two commits selected in the Log, newest first like the Log): what changed from the
+   * lower one to the upper one, in the diff window. They don't have to be on the same branch.
+   */
+  async compareVersions(hashes: string[]): Promise<void> {
+    const root = this.root;
+    if (!root || hashes.length !== 2) return;
+    const [newer, older] = hashes;
+    const [a, b] = [older.slice(0, 8), newer.slice(0, 8)];
+    const files = await this.git.rangeChanges(root, older, newer);
+    if (!files.length) {
+      void vscode.window.showInformationMessage(`No differences between ${a} and ${b}.`);
+      return;
+    }
+    await this.diffWindow.show({ hash: newer, parent: older, title: `${a} ↔ ${b}`, files, selected: files[0].path });
+  }
+
   /** Puts a message into the commit message field (Undo Commit), in the dialog draft and the panel form. */
   async setDraftMessage(message: string): Promise<void> {
     const draft: Draft = { message, author: '' };

@@ -65,6 +65,7 @@ export function activate(ctx: vscode.ExtensionContext): void {
     cmd('jbCommitPanel.log.showDiff', (c: CommitTarget) => c?.hash
       && view.log.handle({ type: 'logShowDiff', hash: c.hash, hashes: c.hashes })),
     cmd('jbCommitPanel.log.compareLocal', (c: CommitTarget) => c?.hash && view.showWorkingTreeDiff(c.hash, c.hash.slice(0, 8))),
+    cmd('jbCommitPanel.log.compareVersions', (c: CommitTarget) => view.compareVersions(commitsOf(c))),
     cmd('jbCommitPanel.log.createPatch', (c: CommitTarget) => view.actions.createPatch(c)),
     cmd('jbCommitPanel.log.cherryPick', (c: CommitTarget) => view.actions.cherryPick(c)),
     cmd('jbCommitPanel.log.checkoutRevision', (c: CommitTarget) => view.actions.checkoutRevision(c)),

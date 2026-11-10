@@ -485,7 +485,8 @@ export class LogView {
     };
     if (selected.length < 2) return ctx;
     const isMerge = (h: string) => (this.commits[this.byHash.get(h) ?? -1]?.parents.length ?? 0) > 1;
-    return { ...ctx, merge: selected.some(isMerge), multi: true, hashes: selected };
+    // `pair`: exactly two, for Compare Versions.
+    return { ...ctx, merge: selected.some(isMerge), multi: true, pair: selected.length === 2, hashes: selected };
   }
 
   /** Selected commits in the order of the list (newest first). */
