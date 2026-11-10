@@ -5,7 +5,8 @@ import { execFileSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { filesWithConflictMarkers, Git, type LogQuery, parseStatus, rebaseTodo } from '../src/git';
+import { combineChanges, filesWithConflictMarkers, Git, type LogQuery, parseStatus, rebaseTodo, squashSteps } from '../src/git';
+import type { FileEntry } from '../src/shared/protocol';
 
 const git = new Git('git');
 const sh = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' });
@@ -190,18 +191,18 @@ async function main() {
     const topicHash = sh(root, 'rev-parse', 'HEAD').trim();
     await git.checkout(root, 'main');
     await assert.rejects(git.deleteBranch(root, 'topic2', false), 'not merged: refused');
-    await git.cherryPick(root, topicHash);
+    await git.cherryPick(root, [topicHash]);
     assert.equal(sh(root, 'log', '-1', '--format=%s').trim(), 'topic work');
-    await git.revert(root, sh(root, 'rev-parse', 'HEAD').trim(), false);
+    await git.revert(root, [sh(root, 'rev-parse', 'HEAD').trim()]);
     assert.equal(fs.existsSync(path.join(root, 'topic.txt')), false, 'revert removed the file');
-    await git.revert(root, all[0].hash, true); // the merge commit, against its first parent
+    await git.revert(root, [all[0].hash], true); // the merge commit, against its first parent
     assert.match(sh(root, 'log', '-1', '--format=%s').trim(), /^Revert "merge"/);
     await git.merge(root, 'topic2');
     assert.equal(fs.readFileSync(path.join(root, 'topic.txt'), 'utf8'), 'topic\n');
     await git.deleteBranch(root, 'topic2', false);
     await git.createTag(root, 'v2', 'HEAD');
     assert.equal(sh(root, 'rev-parse', 'v2').trim(), sh(root, 'rev-parse', 'HEAD').trim());
-    assert.match((await git.formatPatch(root, 'HEAD')).toString(), /^From [0-9a-f]{40} /);
+    assert.match((await git.formatPatch(root, ['HEAD'])).toString(), /^From [0-9a-f]{40} /);
     const before = sh(root, 'rev-parse', 'HEAD~1').trim();
     await git.reset(root, before, 'soft');
     assert.equal(sh(root, 'rev-parse', 'HEAD').trim(), before);
@@ -441,7 +442,7 @@ async function main() {
       assert.deepEqual([op?.kind, op?.branch, op?.target], ['merge', 'main', 'other']);
       await git.abortOperation(hist, 'merge');
       assert.equal(await git.operationState(hist, histDir), null);
-      await assert.rejects(git.cherryPick(hist, otherHash));
+      await assert.rejects(git.cherryPick(hist, [otherHash]));
       op = await git.operationState(hist, histDir);
       assert.deepEqual([op?.kind, op?.target, op?.subject], ['cherry-pick', otherHash.slice(0, 8), 'other change']);
       await git.abortOperation(hist, 'cherry-pick');
@@ -465,6 +466,8 @@ async function main() {
       fs.rmSync(hist, { recursive: true, force: true });
     }
 
+    await severalCommits();
+
     // Parser edge cases.
     assert.deepEqual(parseStatus(''), []);
     assert.deepEqual(parseStatus('AD x\0'), []);
@@ -472,6 +475,117 @@ async function main() {
     console.log('git tests passed');
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
+  }
+}
+
+/** Several commits selected in the Log: details, their changes together, cherry-pick, revert, drop, squash. */
+async function severalCommits(): Promise<void> {
+  // The changes of commits together, case by case (no repository needed).
+  const F = (kind: FileEntry['kind'], p: string, origPath?: string): FileEntry => ({ path: p, kind, group: 'changes', ...(origPath ? { origPath } : {}) });
+  const zipped = combineChanges([
+    { hash: 'c1', parent: 'p', files: [F('deleted', 'x'), F('added', 'a'), F('renamed', 'r2', 'r1'), F('modified', 'm')] },
+    { hash: 'c2', parent: 'c1', files: [F('added', 'x'), F('renamed', 'a2', 'a'), F('deleted', 'r2'), F('deleted', 'd')] },
+    { hash: 'c3', parent: 'c2', files: [F('renamed', 'd', 'm')] },
+  ]);
+  assert.deepEqual(zipped.files.map((f) => `${f.kind}:${f.origPath ? `${f.origPath}→` : ''}${f.path}`),
+    ['added:a2', 'modified:d', 'deleted:m', 'deleted:r1', 'modified:x']);
+  assert.deepEqual(zipped.revs, {
+    a2: { rev: 'c2' }, // added, then moved
+    d: { parent: 'c1', rev: 'c3' }, // deleted, then another file moved onto it
+    m: { parent: 'p', rev: 'c3' }, // changed, then moved away
+    r1: { parent: 'p', rev: 'c2' }, // moved, then deleted
+    x: { parent: 'p', rev: 'c2' }, // deleted, then back
+  });
+  assert.deepEqual(squashSteps(['A', 'B', 'C', 'D', 'E'], new Set(['E', 'B', 'D']), 'B+D+E'), [
+    { hash: 'A', action: 'pick' }, { hash: 'B', action: 'pick', message: 'B+D+E' },
+    { hash: 'D', action: 'fixup' }, { hash: 'E', action: 'fixup' }, { hash: 'C', action: 'pick' },
+  ], 'into the oldest; the commit between them goes after it');
+
+  const repo = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'jbcp-multi-')));
+  try {
+    const m = (...args: string[]) => sh(repo, ...args);
+    m('init', '-q', '-b', 'main');
+    m('config', 'user.email', 'test@example.com');
+    m('config', 'user.name', 'Test');
+    m('config', 'commit.gpgsign', 'false');
+    const commit = (files: Record<string, string | null>, message: string) => {
+      for (const [file, text] of Object.entries(files)) {
+        if (text === null) fs.rmSync(path.join(repo, file));
+        else write(repo, file, text);
+      }
+      m('add', '-A');
+      m('commit', '-q', '-m', message);
+      return m('rev-parse', 'HEAD').trim();
+    };
+    const subjects = () => m('log', '--format=%s').trim().split('\n');
+    const gitDir = await git.gitDir(repo);
+    const k1 = commit({ 'keep.txt': 'k\n', 'old.txt': 'old file, long enough to be seen as moved\n', 'mod.txt': 'm1\n', 'tmp.txt': 't\n' }, 'base');
+    const k2 = commit({ 'new.txt': 'n1\n', 'mod.txt': 'm2\n' }, 'add new, change mod');
+    m('mv', 'old.txt', 'moved.txt');
+    const k3 = commit({ 'new.txt': 'n2\n', 'tmp.txt': null }, 'move old, change new, delete tmp');
+    const k4 = commit({ 'gone.txt': 'g\n' }, 'add gone');
+    const k5 = commit({ 'gone.txt': null, 'moved.txt': 'old file, long enough to be seen as moved\nand changed\n' }, 'delete gone, change moved');
+
+    const details = await git.commitsDetails(repo, [k5, k3, k2]);
+    assert.deepEqual(details.map((d) => d.hash), [k5, k3, k2], 'in the order asked');
+    assert.equal(details[1].message, 'move old, change new, delete tmp');
+    assert.deepEqual(details[0].parents, [k4]);
+
+    const all = await git.combinedChanges(repo, await git.commitsDetails(repo, [k2, k3, k4, k5]));
+    assert.deepEqual(all.files.map((f) => `${f.kind}:${f.origPath ? `${f.origPath}→` : ''}${f.path}`),
+      ['modified:mod.txt', 'renamed:old.txt→moved.txt', 'added:new.txt', 'deleted:tmp.txt'], 'gone.txt came and went');
+    assert.deepEqual(all.revs['moved.txt'], { parent: k2, rev: k5 });
+    assert.deepEqual(all.revs['new.txt'], { rev: k3 });
+    assert.deepEqual(all.revs['mod.txt'], { parent: k1, rev: k2 });
+    const apart = await git.combinedChanges(repo, await git.commitsDetails(repo, [k2, k4]));
+    assert.deepEqual(apart.files.map((f) => `${f.kind}:${f.path}`), ['added:gone.txt', 'modified:mod.txt', 'added:new.txt'], 'not one after another');
+
+    // Cherry-pick several commits, oldest first; a conflict stops it, Continue picks the rest.
+    m('checkout', '-q', '-b', 'pick', k1);
+    commit({ 'mod.txt': 'X\n' }, 'conflicting');
+    await assert.rejects(git.cherryPick(repo, [k2, k4]));
+    let op = await git.operationState(repo, gitDir);
+    assert.deepEqual([op?.kind, op?.target], ['cherry-pick', k2.slice(0, 8)]);
+    write(repo, 'mod.txt', 'resolved\n');
+    await git.add(repo, ['mod.txt']);
+    await git.continueOperation(repo, 'cherry-pick');
+    assert.equal(await git.operationState(repo, gitDir), null);
+    assert.deepEqual(subjects(), ['add gone', 'add new, change mod', 'conflicting', 'base'], 'the rest picked after Continue');
+
+    // Revert several commits, newest first, a merge among them (-m 1 is fine for the others).
+    m('checkout', '-q', 'main');
+    m('checkout', '-q', '-b', 'side', k5);
+    commit({ 'side.txt': 's\n' }, 'side file');
+    m('checkout', '-q', 'main');
+    const mainFile = commit({ 'main.txt': 'm\n' }, 'main file');
+    m('merge', '-q', '--no-ff', '--no-edit', 'side');
+    const merge = m('rev-parse', 'HEAD').trim();
+    await git.revert(repo, [merge, mainFile], true);
+    assert.deepEqual(subjects().slice(0, 2), ['Revert "main file"', `Revert "Merge branch 'side'"`]);
+    assert.ok(!fs.existsSync(path.join(repo, 'side.txt')) && !fs.existsSync(path.join(repo, 'main.txt')));
+
+    // Drop and squash commits that aren't next to each other (what Drop Commits / Squash Commits run).
+    m('reset', '-q', '--hard', k5);
+    const [l1, l2, l3, l4] = ['l1', 'l2', 'l3', 'l4'].map((n) => commit({ [`${n}.txt`]: `${n}\n` }, n));
+    await git.rewriteHistory(repo, gitDir, k5, [
+      { hash: l1, action: 'drop' }, { hash: l2, action: 'pick' }, { hash: l3, action: 'drop' }, { hash: l4, action: 'pick' },
+    ]);
+    assert.deepEqual(subjects().slice(0, 3), ['l4', 'l2', 'delete gone, change moved']);
+    assert.ok(!fs.existsSync(path.join(repo, 'l1.txt')) && !fs.existsSync(path.join(repo, 'l3.txt')));
+    commit({ 'l5.txt': 'l5\n' }, 'l5');
+    const range = (await git.historyFrom(repo, m('rev-parse', 'HEAD~2').trim()))!;
+    assert.deepEqual(range.commits.map((c) => c.subject), ['l2', 'l4', 'l5']);
+    const [n2, , n5] = range.commits.map((c) => c.hash);
+    await git.rewriteHistory(repo, gitDir, range.base, squashSteps(range.commits.map((c) => c.hash), new Set([n5, n2]), 'l2 and l5\n\nsquashed'));
+    assert.deepEqual(subjects().slice(0, 3), ['l4', 'l2 and l5', 'delete gone, change moved']);
+    assert.equal(m('log', '-1', '--format=%B', 'HEAD~1').trim(), 'l2 and l5\n\nsquashed');
+    assert.deepEqual(m('show', '--name-only', '--format=', 'HEAD~1').trim().split('\n'), ['l2.txt', 'l5.txt']);
+
+    // Several commits as one patch file, oldest first.
+    const patch = (await git.formatPatch(repo, [k2, k4])).toString();
+    assert.ok(patch.indexOf('add new, change mod') < patch.indexOf('add gone') && (patch.match(/^From [0-9a-f]{40} /gm) ?? []).length === 2, patch.slice(0, 200));
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
   }
 }
 

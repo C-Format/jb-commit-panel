@@ -195,7 +195,7 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
       refresh: () => this.refresh(),
       setDraftMessage: (message) => this.setDraftMessage(message),
       showLocalChanges: () => this.showTab('changes'),
-      editMessage: (hint, message) => this.messageDialog.ask('Edit Commit Message', { hint, message }),
+      editMessage: (hint, message, title = 'Edit Commit Message') => this.messageDialog.ask(title, { hint, message }),
       chooseRebase: (title, range, from) => this.rebaseDialog.ask(title, { commits: RebaseDialog.commits(range), from }),
     });
     this.stash = new StashController({

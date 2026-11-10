@@ -206,6 +206,31 @@ exports.run = async () => {
     await vscode.commands.executeCommand('jbCommitPanel.continueOperation');
     check('Continue finishes the rebase', !fs.existsSync(path.join(ws, '.git', 'rebase-merge'))
       && git('rev-parse', 'HEAD~1').trim() === git('rev-parse', 'hist-base').trim() && subjects(1)[0] === 'h1 and h2', [subjects(3)]);
+
+    // Several commits selected in the Log: the menu gets their hashes, newest first like the Log.
+    ['s1', 's2', 's3'].forEach((n) => commitFile(`${n}.txt`, n));
+    const [s3, , s1] = git('rev-list', '-3', 'HEAD').trim().split('\n');
+    await vscode.commands.executeCommand('jbCommitPanel.log.showDiff', { hash: s3, hashes: [s3, s1] });
+    await sleep(2000);
+    tabs = diffWindow('Changes in 2 commits');
+    check('Show Diff of several commits opens their changes together', tabs.length === 1 && (!modal || tabs[0] !== 1), labels());
+    if (modal) await vscode.commands.executeCommand('workbench.action.closeModalEditor');
+    pending = vscode.commands.executeCommand('jbCommitPanel.log.squashCommits', { hash: s3, hashes: [s3, s1] });
+    await sleep(2000);
+    const squashTab = dialogTab('Squash Commits');
+    check('Squash Commits… asks for the message in its dialog', squashTab && (!modal || !squashTab.startsWith('1:')), labels());
+    await vscode.commands.executeCommand('jbCommitPanel.messageDialog.ok', 's1 and s3');
+    await pending;
+    check('…and makes one commit of them at the place of the oldest', subjects(3).join() === 's2,s1 and s3,h1 and h2'
+      && git('show', '--name-only', '--format=', 'HEAD~1').trim().split('\n').join() === 's1.txt,s3.txt', subjects(3));
+    const [t2, t13] = git('rev-list', '-2', 'HEAD').trim().split('\n');
+    git('checkout', '-q', '-b', 'picked', 'hist-base');
+    await vscode.commands.executeCommand('jbCommitPanel.log.cherryPick', { hash: t2, hashes: [t2, t13], merge: false });
+    check('Cherry-Pick of several commits picks them oldest first', subjects(2).join() === 's2,s1 and s3', subjects(3));
+    const [p2, p13] = git('rev-list', '-2', 'HEAD').trim().split('\n');
+    await vscode.commands.executeCommand('jbCommitPanel.log.revertCommits', { hash: p2, hashes: [p2, p13], merge: false });
+    check('Revert Commits reverts each of them, newest first', subjects(2).join() === 'Revert "s1 and s3",Revert "s2"'
+      && !['s1.txt', 's2.txt', 's3.txt'].some((f) => fs.existsSync(path.join(ws, f))), subjects(4));
   } catch (e) {
     check('no exceptions', false, String(e?.stack ?? e));
   } finally {

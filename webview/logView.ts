@@ -4,11 +4,13 @@ import type {
   CommitDetails, FileEntry, IconRef, LogCommit, LogFilter, LogPickKind, RefsInfo, ToWebview,
 } from '../src/shared/protocol';
 import { ChangesTree } from './changesTree';
-import { $, attr, dateFmt, dateTime, dragHandle, esc, icon, post, primaryMod, tb, timeFmt } from './dom';
+import { $, attr, dateFmt, dateTime, dragHandle, esc, icon, isMac, post, primaryMod, tb, timeFmt } from './dom';
 import { DOT_ROW, GraphBuilder, graphSvg, type GraphRow } from './graph';
 
 const PAGE = 1000;
 const ROW_HEIGHT = 24;
+/** Several selected commits: the details of up to this many are listed. */
+const MAX_INFO = 50;
 
 export interface LogUiState {
   branchesVisible: boolean;
@@ -62,13 +64,22 @@ export class LogView {
   private loading = false;
   private requestSeq = 0;
   private loadError: string | null = null;
+  /** The focused commit: arrows move from it, F2 edits it. */
   private selected: string | null = null;
+  /** All selected commits, the focused one too (Shift / ⌘-click, Shift+arrows, ⌘A). */
+  private selection = new Set<string>();
+  /** Where a Shift range starts. */
+  private anchor: string | null = null;
   private selectTimer?: number;
   private textTimer?: number;
   private renderQueued = false;
   private branchRows: BranchRow[] = [];
   private selectedBranch: string | null = 'b:HEAD';
-  private details: { hash: string; details?: CommitDetails; files: FileEntry[]; error?: string; branches?: string[] } | null = null;
+  /** What the details pane shows; `hash` is the selection key (several commits: their hashes joined by commas). */
+  private details: {
+    hash: string; details?: CommitDetails; commits?: CommitDetails[]; total?: number; notice?: string;
+    files: FileEntry[]; error?: string; branches?: string[];
+  } | null = null;
   private readonly filesUi = { groupByDir: true, collapsed: [] as string[], selected: undefined as string | undefined };
   private readonly filesTree: ChangesTree;
   private readonly list: HTMLElement;
@@ -200,9 +211,11 @@ export class LogView {
         }
         return true;
       case 'logDetails':
-        if (m.hash !== this.selected) return true;
+        if (m.hash !== this.selectionKey()) return true;
         $('lgIconCss').textContent = m.iconCss;
-        this.details = { hash: m.hash, details: m.details, files: m.files, error: m.error };
+        this.details = {
+          hash: m.hash, details: m.details, commits: m.commits, total: m.total, notice: m.notice, files: m.files, error: m.error,
+        };
         this.renderDetails(m.folderIcon, m.folderOpenIcon);
         return true;
       case 'logContains':
@@ -301,7 +314,17 @@ export class LogView {
     $('lgSpacer').style.height = `${this.commits.length * ROW_HEIGHT}px`;
     if (m.skip === 0 && this.scrollToTop) this.list.scrollTop = 0;
     if (m.skip === 0 && this.selected && !this.byHash.has(this.selected)) this.clearSelection();
-    else if (m.skip === 0 && this.selected) post({ type: 'logSelect', hash: this.selected }); // refresh details
+    else if (m.skip === 0 && this.selected) {
+      // The list was reloaded: selected commits that are gone leave the selection, the details refresh.
+      for (const h of [...this.selection]) if (!this.byHash.has(h)) this.selection.delete(h);
+      const hashes = this.selectedHashes();
+      if (hashes.length > 1) post({ type: 'logSelect', hash: this.selected, hashes });
+      else post({ type: 'logSelect', hash: this.selected });
+      if (this.details?.hash !== hashes.join(',')) {
+        this.details = { hash: hashes.join(','), files: [] };
+        this.renderDetailsLoading(hashes);
+      }
+    }
     this.render();
   }
 
@@ -330,11 +353,8 @@ export class LogView {
     const html: string[] = [];
     for (let i = first; i < last; i++) {
       const c = this.commits[i];
-      const sel = c.hash === this.selected ? ' selected' : '';
-      const ctx = JSON.stringify({
-        webviewSection: 'commit', hash: c.hash, head: c.hash === headHash, merge: c.parents.length > 1,
-        preventDefaultContextMenuItems: true,
-      });
+      const sel = this.selection.has(c.hash) ? ' selected' : '';
+      const ctx = JSON.stringify(this.commitContext(c));
       html.push(`<div class="commit-row${sel}" data-i="${i}" role="option" data-vscode-context="${attr(ctx)}">`
         + `<span class="c-graph">${graphSvg(this.rows[i], ROW_HEIGHT, c.hash === headHash)}</span>`
         + `<span class="c-subject" title="${attr(c.subject)}">${esc(c.subject)}</span>`
@@ -398,11 +418,21 @@ export class LogView {
     };
     list.addEventListener('mousedown', (e) => {
       const i = rowAt(e.target);
-      if (i >= 0 && e.button === 0) this.selectIndex(i);
+      if (i < 0 || e.button !== 0) return;
+      // Ctrl-click on macOS opens the context menu: like a right click, it keeps the selection.
+      if (isMac && e.ctrlKey && !e.metaKey && this.selection.has(this.commits[i].hash)) return;
+      if (e.shiftKey) this.selectRange(i, primaryMod(e));
+      else if (primaryMod(e)) this.toggleIndex(i);
+      else this.selectIndex(i);
     });
     list.addEventListener('contextmenu', (e) => {
       const i = rowAt(e.target);
-      if (i >= 0 && this.commits[i].hash !== this.selected) this.selectIndex(i);
+      if (i < 0) return;
+      const c = this.commits[i];
+      if (!this.selection.has(c.hash)) this.selectIndex(i);
+      // VS Code reads data-vscode-context after this handler: the menu acts on the whole selection.
+      const rowEl = (e.target as HTMLElement).closest<HTMLElement>('.commit-row');
+      if (rowEl) rowEl.dataset.vscodeContext = JSON.stringify(this.commitContext(c, this.selectedHashes()));
     });
     list.addEventListener('dblclick', (e) => {
       if (rowAt(e.target) >= 0) this.showDiff();
@@ -422,43 +452,137 @@ export class LogView {
         e.stopPropagation();
         this.showDiff();
         return;
-      } else if (e.key === 'F2') {
-        // JetBrains: Edit Commit Message.
+      } else if (primaryMod(e) && !e.altKey && e.code === 'KeyA') {
         e.preventDefault();
-        if (this.selected) post({ type: 'editMessage', hash: this.selected });
+        this.selectAll();
+        return;
+      } else if (e.key === 'F2') {
+        // JetBrains: Edit Commit Message, for one commit.
+        e.preventDefault();
+        if (this.selected && this.selection.size === 1) post({ type: 'editMessage', hash: this.selected });
         return;
       }
       if (next === -2 || !this.commits.length) return;
       e.preventDefault();
-      this.selectIndex(Math.min(this.commits.length - 1, Math.max(0, next)), true);
+      const to = Math.min(this.commits.length - 1, Math.max(0, next));
+      if (e.shiftKey && this.selected) this.selectRange(to, false, true);
+      else this.selectIndex(to, true);
     });
-    // ⌘C on a selected commit copies its hash (JetBrains: Copy Revision Number).
+    // ⌘C copies the hashes of the selected commits (JetBrains: Copy Revision Number).
     document.addEventListener('copy', (e) => {
-      if (document.activeElement !== list || !this.selected) return;
-      e.clipboardData?.setData('text/plain', this.selected);
+      const hashes = this.selectedHashes();
+      if (document.activeElement !== list || !hashes.length) return;
+      e.clipboardData?.setData('text/plain', hashes.join(' '));
       e.preventDefault();
     });
   }
 
+  /** The `data-vscode-context` of a commit row; with several selected (the context menu), all of them. */
+  private commitContext(c: LogCommit, selected: string[] = []): Record<string, unknown> {
+    const ctx: Record<string, unknown> = {
+      webviewSection: 'commit', hash: c.hash, head: c.hash === this.refs?.head.hash, merge: c.parents.length > 1,
+      preventDefaultContextMenuItems: true,
+    };
+    if (selected.length < 2) return ctx;
+    const isMerge = (h: string) => (this.commits[this.byHash.get(h) ?? -1]?.parents.length ?? 0) > 1;
+    return { ...ctx, merge: selected.some(isMerge), multi: true, hashes: selected };
+  }
+
+  /** Selected commits in the order of the list (newest first). */
+  private selectedHashes(): string[] {
+    return [...this.selection]
+      .map((h) => [h, this.byHash.get(h) ?? -1] as const)
+      .filter(([, i]) => i >= 0)
+      .sort((a, b) => a[1] - b[1])
+      .map(([h]) => h);
+  }
+
+  /** What the details are for: the commit, or the selected commits' hashes joined by commas. */
+  private selectionKey(): string {
+    return this.selectedHashes().join(',');
+  }
+
+  /** Selects just this commit. */
   private selectIndex(i: number, reveal = false): void {
     const c = this.commits[i];
     if (!c) return;
-    this.selected = c.hash;
-    this.list.querySelectorAll('.commit-row.selected').forEach((el) => el.classList.remove('selected'));
-    this.list.querySelector(`.commit-row[data-i="${i}"]`)?.classList.add('selected');
+    this.selection = new Set([c.hash]);
+    this.anchor = c.hash;
+    this.setLead(i, reveal);
+  }
+
+  /** Shift-click / Shift+arrows: the commits from the anchor to this one (added to the selection with ⌘). */
+  private selectRange(i: number, add = false, reveal = false): void {
+    const c = this.commits[i];
+    if (!c) return;
+    if (!this.anchor || !this.byHash.has(this.anchor)) {
+      this.anchor = this.selected && this.byHash.has(this.selected) ? this.selected : c.hash;
+    }
+    const from = this.byHash.get(this.anchor)!;
+    const range = this.commits.slice(Math.min(from, i), Math.max(from, i) + 1).map((x) => x.hash);
+    this.selection = new Set(add ? [...this.selection, ...range] : range);
+    this.setLead(i, reveal);
+  }
+
+  /** ⌘-click: adds or removes one commit. */
+  private toggleIndex(i: number): void {
+    const c = this.commits[i];
+    if (!c) return;
+    this.anchor = c.hash;
+    if (this.selection.has(c.hash) && this.selection.size > 1) {
+      this.selection.delete(c.hash);
+      if (this.selected === c.hash) this.selected = this.selectedHashes().at(-1) ?? null;
+      this.selectionChanged();
+      return;
+    }
+    this.selection.add(c.hash);
+    this.setLead(i);
+  }
+
+  /** ⌘A: every loaded commit. */
+  private selectAll(): void {
+    if (!this.commits.length) return;
+    this.selection = new Set(this.commits.map((c) => c.hash));
+    if (!this.selected) this.selected = this.commits[0].hash;
+    this.anchor = this.commits[0].hash;
+    this.selectionChanged();
+  }
+
+  private setLead(i: number, reveal = false): void {
+    this.selected = this.commits[i].hash;
+    this.selection.add(this.selected);
     if (reveal) {
       const top = i * ROW_HEIGHT;
       if (top < this.list.scrollTop) this.list.scrollTop = top;
       else if (top + ROW_HEIGHT > this.list.scrollTop + this.list.clientHeight) this.list.scrollTop = top + ROW_HEIGHT - this.list.clientHeight;
     }
-    this.details = { hash: c.hash, files: [] };
-    this.renderDetailsLoading(c);
+    this.selectionChanged();
+  }
+
+  /** Marks the selected rows and asks for the details of what is selected now. */
+  private selectionChanged(): void {
+    this.list.querySelectorAll<HTMLElement>('.commit-row').forEach((el) => {
+      const c = this.commits[Number(el.dataset.i)];
+      el.classList.toggle('selected', !!c && this.selection.has(c.hash));
+    });
+    const hashes = this.selectedHashes();
+    const lead = this.selected;
+    if (!lead || !hashes.length) return;
+    const key = hashes.join(',');
+    if (this.details?.hash === key) return;
+    this.details = { hash: key, files: [] };
+    this.renderDetailsLoading(hashes);
     clearTimeout(this.selectTimer);
-    this.selectTimer = window.setTimeout(() => post({ type: 'logSelect', hash: c.hash }), 60);
+    // Several commits: wait a little longer, Shift+arrows may still be extending the range.
+    this.selectTimer = window.setTimeout(() => post(hashes.length > 1
+      ? { type: 'logSelect', hash: lead, hashes }
+      : { type: 'logSelect', hash: lead }), hashes.length > 1 ? 150 : 60);
   }
 
   private clearSelection(): void {
     this.selected = null;
+    this.selection.clear();
+    this.anchor = null;
     this.details = null;
     this.filesTree.setData([], undefined, undefined, 0);
     this.filesTree.render();
@@ -477,22 +601,32 @@ export class LogView {
     return true;
   }
 
-  /** The diff window for the selected commit, at the given file or the one selected in its files. */
+  /**
+   * The diff window for the selected commit, at the given file or the one selected in its files;
+   * several selected commits: their changes together.
+   */
   private showDiff(path?: string): void {
     const hash = this.selected;
     if (!hash) return;
     const row = this.filesTree.selectedRow();
-    post({ type: 'logShowDiff', hash, path: path ?? (row?.kind === 'file' ? row.file.path : undefined) });
+    const hashes = this.selectedHashes();
+    post({
+      type: 'logShowDiff', hash, path: path ?? (row?.kind === 'file' ? row.file.path : undefined),
+      ...(hashes.length > 1 ? { hashes } : {}),
+    });
   }
 
   // ---------------------------------------------------------------- details
 
-  private renderDetailsLoading(c: LogCommit): void {
+  /** Until the details come: the subjects from the list. */
+  private renderDetailsLoading(hashes: string[]): void {
     this.filesTree.setData([], undefined, undefined, 0);
     this.filesTree.render();
     $('lgFilesEmpty').hidden = false;
     $('lgFilesEmpty').textContent = 'Loading…';
-    this.renderInfoFor(c.subject, c.hash, c.author, c.email, c.time);
+    const commits = hashes.slice(0, MAX_INFO).map((h) => this.commits[this.byHash.get(h) ?? -1]).filter((c): c is LogCommit => !!c);
+    $('lgInfo').innerHTML = commits.map((c) => this.infoHtml(c.subject, c.hash, c.author, c.email, c.time)).join('')
+      + this.moreHtml(hashes.length - commits.length);
   }
 
   private renderDetails(folderIcon: IconRef | undefined, folderOpenIcon: IconRef | undefined): void {
@@ -508,17 +642,23 @@ export class LogView {
     this.filesTree.setData(d.files, folderIcon, folderOpenIcon, 0);
     this.filesTree.render();
     $('lgFilesEmpty').hidden = d.files.length > 0;
-    $('lgFilesEmpty').textContent = d.files.length ? '' : 'No changes';
+    $('lgFilesEmpty').textContent = d.notice ?? (d.files.length ? '' : 'No changes');
     this.renderInfo();
   }
 
   private renderInfo(): void {
-    const d = this.details?.details;
-    if (!d) return;
-    this.renderInfoFor(d.message, d.hash, d.author, d.email, d.time, d);
+    const d = this.details;
+    if (d?.commits) {
+      // Several commits: each one's details, like JetBrains lists them.
+      $('lgInfo').innerHTML = d.commits.map((c) => this.infoHtml(c.message, c.hash, c.author, c.email, c.time, c)).join('')
+        + this.moreHtml((d.total ?? d.commits.length) - d.commits.length);
+    } else if (d?.details) {
+      const c = d.details;
+      $('lgInfo').innerHTML = this.infoHtml(c.message, c.hash, c.author, c.email, c.time, c, d.branches);
+    }
   }
 
-  private renderInfoFor(message: string, hash: string, author: string, email: string, time: number, d?: CommitDetails): void {
+  private infoHtml(message: string, hash: string, author: string, email: string, time: number, d?: CommitDetails, branches?: string[]): string {
     const when = (t: number) => `${dateFmt.format(t * 1000)} at ${timeFmt.format(t * 1000)}`;
     const [subject, ...rest] = message.split('\n');
     const body = rest.join('\n').replace(/^\n+/, '');
@@ -528,12 +668,15 @@ export class LogView {
     if (d && (d.committer !== d.author || d.committerTime !== d.time)) {
       html += `<div class="ci-meta">committed by ${esc(d.committer)} <span class="ci-email">&lt;${esc(d.committerEmail)}&gt;</span> on ${when(d.committerTime)}</div>`;
     }
-    const branches = this.details?.hash === hash ? this.details.branches : undefined;
     if (branches) {
       const n = branches.length;
       html += `<div class="ci-branches">${n ? `In ${n} branch${n === 1 ? '' : 'es'}: ${esc(branches.join(', '))}` : 'Not in any branch'}</div>`;
     }
-    $('lgInfo').innerHTML = html;
+    return `<div class="ci-commit">${html}</div>`;
+  }
+
+  private moreHtml(more: number): string {
+    return more > 0 ? `<div class="ci-more">…and ${more} more commit${more === 1 ? '' : 's'}</div>` : '';
   }
 
   // ---------------------------------------------------------------- toolbar and filters

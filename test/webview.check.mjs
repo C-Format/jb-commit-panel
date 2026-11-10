@@ -567,6 +567,99 @@ try {
   })()`);
   check('log: F2 edits the message of the selected commit', r.sent.length === 1 && r.sent[0].hash === r.hash, r);
 
+  // Several commits: Shift / ⌘-click, Shift+arrows, ⌘A; their details, the context menu, ⌘C, Show Diff.
+  r = await evaluate(`(async () => {
+    const list = document.getElementById('lgList');
+    const row = (i) => document.querySelector('.commit-row[data-i="' + i + '"]');
+    const hashOf = (i) => JSON.parse(row(i).dataset.vscodeContext).hash;
+    const [H0, H1] = [hashOf(0), hashOf(1)];
+    const down = (i, init = {}) => row(i).dispatchEvent(new MouseEvent('mousedown', { bubbles: true, ...init }));
+    const selectedRows = () => [...document.querySelectorAll('.commit-row.selected')].map((e) => Number(e.dataset.i));
+    down(1);
+    await wait(120);
+    down(3, { shiftKey: true });
+    await wait(300);
+    const range = {
+      rows: selectedRows(), sel: sent('logSelect').at(-1),
+      files: document.querySelectorAll('#lgFiles .row.file').length,
+      infos: [...document.querySelectorAll('#lgInfo .ci-commit .ci-subject')].map((e) => e.textContent),
+    };
+    down(5, { metaKey: true });
+    await wait(300);
+    const added = { rows: selectedRows(), hashes: sent('logSelect').at(-1).hashes };
+    row(5).dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }));
+    const ctx = JSON.parse(row(5).dataset.vscodeContext);
+    down(3, { metaKey: true }); // ⌘-click on a selected commit takes it out
+    await wait(300);
+    const removed = { rows: selectedRows(), hashes: sent('logSelect').at(-1).hashes };
+    // Two selected, ⌘-click on the focused one: the other one stays, alone and focused.
+    down(4);
+    await wait(120);
+    down(6, { metaKey: true });
+    await wait(300);
+    down(6, { metaKey: true });
+    await wait(300);
+    const leadOut = { rows: selectedRows(), sel: sent('logSelect').at(-1), files: document.querySelectorAll('#lgFiles .row.file').length };
+    down(1);
+    await wait(120);
+    down(2, { metaKey: true });
+    down(5, { metaKey: true });
+    await wait(300);
+    list.focus();
+    const dt = new DataTransfer();
+    document.dispatchEvent(new ClipboardEvent('copy', { clipboardData: dt, bubbles: true, cancelable: true }));
+    key(list, { key: 'Enter' });
+    const diff = sent('logShowDiff').at(-1);
+    const edits = sent('editMessage').length;
+    key(list, { key: 'F2' });
+    const f2 = sent('editMessage').length - edits;
+    down(2);
+    await wait(120);
+    key(list, { key: 'ArrowDown', shiftKey: true });
+    key(list, { key: 'ArrowDown', shiftKey: true });
+    key(list, { key: 'ArrowUp', shiftKey: true });
+    await wait(300);
+    const arrows = { rows: selectedRows(), sel: sent('logSelect').at(-1) };
+    key(list, { key: 'a', code: 'KeyA', metaKey: true });
+    await wait(300);
+    const rendered = document.querySelectorAll('.commit-row').length;
+    const all = { selected: selectedRows().length, rendered, hashes: sent('logSelect').at(-1).hashes?.length, total: new Set(LOG.commits.map((c) => c.hash)).size };
+    // Too many commits for their changes: details of the first ones, a notice instead of the files.
+    const allKey = sent('logSelect').at(-1).hashes.join(',');
+    const d = (h) => ({ hash: h, parents: [], author: 'A', email: 'a@x', time: 1, committer: 'A', committerEmail: 'a@x', committerTime: 1, message: 'subject ' + h.slice(0, 2) });
+    reply({ type: 'logDetails', hash: allKey, commits: [d(H0), d(H1)], total: all.total, files: [], notice: 'Select at most 100 commits to see their changes', iconCss: '' });
+    await wait(50);
+    const many = { info: document.getElementById('lgInfo').textContent, files: document.getElementById('lgFilesEmpty').textContent };
+    down(0);
+    await wait(200);
+    row(0).dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }));
+    const single = { rows: selectedRows(), ctx: JSON.parse(row(0).dataset.vscodeContext), sel: sent('logSelect').at(-1) };
+    return {
+      range, added, ctx, removed, leadOut, copied: dt.getData('text/plain'), diff, f2, arrows, all, many, single,
+      hashes: [0, 1, 2, 3, 4, 5, 6].map(hashOf),
+    };
+  })()`);
+  const H = r.hashes;
+  check('log: Shift-click selects the range and asks for its details (newest first)', JSON.stringify(r.range.rows) === '[1,2,3]'
+    && JSON.stringify(r.range.sel?.hashes) === JSON.stringify(H.slice(1, 4)) && r.range.sel?.hash === H[3], r.range);
+  check('log: several commits show their files together and each one\'s details', r.range.files === 3 && r.range.infos.length === 3, r.range);
+  check('log: ⌘-click adds a commit', JSON.stringify(r.added.rows) === '[1,2,3,5]' && r.added.hashes?.length === 4, r.added);
+  check('log: the context menu of a selected row gets the whole selection', r.ctx.multi === true
+    && JSON.stringify(r.ctx.hashes) === JSON.stringify([H[1], H[2], H[3], H[5]]) && r.ctx.merge === true, r.ctx);
+  check('log: ⌘-click on a selected commit takes it out', JSON.stringify(r.removed.rows) === '[1,2,5]' && r.removed.hashes?.length === 3, r.removed);
+  check('log: taking out the focused one of two leaves the other one selected and shown', JSON.stringify(r.leadOut.rows) === '[4]'
+    && r.leadOut.sel?.hash === H[4] && !r.leadOut.sel?.hashes && r.leadOut.files === 6, r.leadOut);
+  check('log: ⌘C copies the selected hashes', r.copied === [H[1], H[2], H[5]].join(' '), r.copied);
+  check('log: Enter shows the diff of the selected commits together', JSON.stringify(r.diff?.hashes) === JSON.stringify([H[1], H[2], H[5]]), r.diff);
+  check('log: F2 does nothing with several commits', r.f2 === 0, r.f2);
+  check('log: Shift+arrows extend and shrink the range from the anchor', JSON.stringify(r.arrows.rows) === '[2,3]'
+    && JSON.stringify(r.arrows.sel?.hashes) === JSON.stringify([H[2], H[3]]), r.arrows);
+  check('log: ⌘A selects every loaded commit', r.all.selected === r.all.rendered && r.all.hashes === r.all.total, r.all);
+  check('log: too many commits: the first ones\' details, "…and N more", a notice instead of the files',
+    r.many.info.endsWith(`…and ${r.all.total - 2} more commits`) && r.many.info.startsWith('subject') && r.many.files === 'Select at most 100 commits to see their changes', r.many);
+  check('log: a click selects one commit again (context without the selection)', JSON.stringify(r.single.rows) === '[0]'
+    && !r.single.ctx.multi && !r.single.ctx.hashes && r.single.sel?.hash === H[0] && !r.single.sel?.hashes, r.single);
+
   r = await evaluate(`(async () => {
     const bar = document.getElementById('lgCompareBar');
     const loads = () => sent('logLoad');

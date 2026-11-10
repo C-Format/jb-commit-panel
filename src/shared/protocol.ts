@@ -294,8 +294,14 @@ export type ToWebview =
   | { type: 'logCommits'; requestId: number; skip: number; commits: LogCommit[]; hasMore: boolean; error?: string }
   /** Branches, tags or HEAD moved: the log should reload. */
   | { type: 'logChanged' }
+  /**
+   * The changed files and details of the selected commit. Several selected commits: `hash` is their
+   * hashes joined by commas, `commits` the details of the first of them (`total` in all), `files`
+   * their changes together; `notice` stands instead of the files when there are too many commits.
+   */
   | {
     type: 'logDetails'; hash: string; details?: CommitDetails; files: FileEntry[]; error?: string;
+    commits?: CommitDetails[]; total?: number; notice?: string;
     folderIcon?: IconRef; folderOpenIcon?: IconRef; iconCss: string;
   }
   | { type: 'logContains'; hash: string; branches: string[] }
@@ -363,9 +369,10 @@ export type FromWebview =
   // Log tab of the panel
   | { type: 'logRefsRequest' }
   | { type: 'logLoad'; requestId: number; filter: LogFilter; skip: number; count: number }
-  | { type: 'logSelect'; hash: string }
+  /** `hashes`: several selected commits, in the order of the Log (newest first); `hash` is the focused one. */
+  | { type: 'logSelect'; hash: string; hashes?: string[] }
   | { type: 'logPick'; kind: LogPickKind; filter: LogFilter }
-  | { type: 'logShowDiff'; hash: string; path?: string }
+  | { type: 'logShowDiff'; hash: string; path?: string; hashes?: string[] }
   /** Log toolbar buttons and the Delete key in the Branches pane. */
   | {
     type: 'logAction'; action: 'newBranch' | 'update' | 'deleteBranch' | 'fetch' | 'compare';

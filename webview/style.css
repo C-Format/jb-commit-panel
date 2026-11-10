@@ -820,6 +820,9 @@ body[data-view="dialog"] {
 .ci-meta + .ci-meta { margin-top: 2px; }
 .ci-hash { color: var(--vscode-textLink-foreground); font-family: var(--vscode-editor-font-family); }
 .ci-branches { margin-top: 2px; color: var(--muted); }
+/* Several selected commits: one after another. */
+.ci-commit + .ci-commit { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border); }
+.ci-more { margin-top: 10px; color: var(--muted); }
 
 /* ------------------------------------------------------------ diff window of a commit */
 

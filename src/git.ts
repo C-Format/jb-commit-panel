@@ -219,21 +219,29 @@ export class Git {
   }
 
   async commitDetails(root: string, hash: string): Promise<CommitDetails> {
-    const out = await this.text(root, [
-      'show', '-s', '--no-color', '--format=%H%x00%P%x00%an%x00%ae%x00%at%x00%cn%x00%ce%x00%ct%x00%B', hash, '--',
-    ]);
-    const [full, parents, author, email, time, committer, committerEmail, committerTime, ...message] = out.split('\0');
-    return {
-      hash: full,
-      parents: parents ? parents.split(' ') : [],
-      author,
-      email,
-      time: Number(time),
-      committer,
-      committerEmail,
-      committerTime: Number(committerTime),
-      message: message.join('\0').replace(/\s+$/, ''),
-    };
+    return parseDetails(await this.text(root, ['show', '-s', '--no-color', `--format=${DETAILS_FORMAT}`, hash, '--']));
+  }
+
+  /** Details of several commits with one git call, in the order of `hashes`. */
+  async commitsDetails(root: string, hashes: string[]): Promise<CommitDetails[]> {
+    const out = await this.text(root, ['log', '--no-walk=unsorted', '--no-color', `--format=%x1e${DETAILS_FORMAT}`, ...hashes, '--']);
+    const byHash = new Map<string, CommitDetails>();
+    for (const rec of out.split('\x1e')) {
+      if (!rec.trim()) continue;
+      const d = parseDetails(rec);
+      byHash.set(d.hash, d);
+    }
+    return hashes.map((h) => byHash.get(h) ?? [...byHash.values()].find((d) => d.hash.startsWith(h))).filter((d): d is CommitDetails => !!d);
+  }
+
+  /**
+   * The changes of several commits together, like JetBrains shows a multiple selection in the Log:
+   * every file once, from before the first of the commits that changed it to after the last one.
+   * `commits` oldest first.
+   */
+  async combinedChanges(root: string, commits: Array<{ hash: string; parents: string[] }>): Promise<CombinedChanges> {
+    const lists = await mapLimit(commits, 8, (c) => this.commitChanges(root, c.hash, c.parents[0]));
+    return combineChanges(commits.map((c, i) => ({ hash: c.hash, parent: c.parents[0], files: lists[i] })));
   }
 
   /** Files changed by a commit compared to its first parent (everything is added for a root commit). */
@@ -321,13 +329,20 @@ export class Git {
     await this.run(root, ['merge', '--no-edit', ref]);
   }
 
-  async cherryPick(root: string, hash: string): Promise<void> {
-    await this.run(root, ['cherry-pick', hash]);
+  /**
+   * Cherry-picks commits in the given order (oldest first, like JetBrains). With a merge among them
+   * its changes against the first parent are picked (`-m 1`, which git ≥ 2.21 ignores for the others).
+   */
+  async cherryPick(root: string, hashes: string[], merge = false): Promise<void> {
+    await this.run(root, ['cherry-pick', ...(merge ? ['-m', '1'] : []), ...hashes], { env: NO_EDITOR });
   }
 
-  /** Reverts a commit; a merge is reverted against its first parent (`-m 1`), like JetBrains. */
-  async revert(root: string, hash: string, merge: boolean): Promise<void> {
-    await this.run(root, ['revert', '--no-edit', ...(merge ? ['-m', '1'] : []), hash]);
+  /**
+   * Reverts commits in the given order (newest first), each with its own revert commit; a merge is
+   * reverted against its first parent (`-m 1`), like JetBrains.
+   */
+  async revert(root: string, hashes: string[], merge = false): Promise<void> {
+    await this.run(root, ['revert', '--no-edit', ...(merge ? ['-m', '1'] : []), ...hashes], { env: NO_EDITOR });
   }
 
   async reset(root: string, hash: string, mode: 'soft' | 'mixed' | 'hard' | 'keep'): Promise<void> {
@@ -338,9 +353,14 @@ export class Git {
     await this.run(root, ['tag', name, hash]);
   }
 
-  /** The commit as a patch file (`git format-patch`, mailbox format with the message). */
-  async formatPatch(root: string, hash: string): Promise<Buffer> {
-    return (await this.run(root, ['format-patch', '-1', '--stdout', hash])).stdout;
+  /**
+   * Commits as one patch file (`git format-patch`, mailbox format with the messages); `git am`
+   * applies them in the given order (oldest first).
+   */
+  async formatPatch(root: string, hashes: string[]): Promise<Buffer> {
+    const parts: Buffer[] = [];
+    for (const hash of hashes) parts.push((await this.run(root, ['format-patch', '-1', '--stdout', hash])).stdout);
+    return Buffer.concat(parts);
   }
 
   /** Commits of `ref` its upstream doesn't have yet (null without an upstream). */
@@ -765,6 +785,122 @@ export interface LogQuery {
 }
 
 const LOG_FORMAT = '%x1e%H%x1f%P%x1f%an%x1f%ae%x1f%at%x1f%D%x1f%s';
+const DETAILS_FORMAT = '%H%x00%P%x00%an%x00%ae%x00%at%x00%cn%x00%ce%x00%ct%x00%B';
+
+function parseDetails(out: string): CommitDetails {
+  const [full, parents, author, email, time, committer, committerEmail, committerTime, ...message] = out.split('\0');
+  return {
+    hash: full.trim(),
+    parents: parents ? parents.split(' ') : [],
+    author,
+    email,
+    time: Number(time),
+    committer,
+    committerEmail,
+    committerTime: Number(committerTime),
+    message: message.join('\0').replace(/\s+$/, ''),
+  };
+}
+
+/** `fn` over the items, at most `limit` at a time; results in the order of the items. */
+async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  const out = new Array<R>(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next++;
+      out[i] = await fn(items[i]);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return out;
+}
+
+/** Where a file of combined changes starts (`parent`: none for a new file) and ends (`rev`). */
+export interface CombinedRevs {
+  parent?: string;
+  rev: string;
+}
+
+/** The changes of several commits as one list (Git.combinedChanges), with the revisions of each file. */
+export interface CombinedChanges {
+  files: FileEntry[];
+  /** By the file's path in `files`. */
+  revs: Record<string, CombinedRevs>;
+}
+
+/**
+ * Merges the changes of commits (oldest first, each against its first parent) into one change per
+ * file, like JetBrains does for several selected commits: a file added and then changed is added,
+ * renamed and then changed is renamed, added and then deleted is left out, and so on.
+ */
+export function combineChanges(commits: Array<{ hash: string; parent?: string; files: FileEntry[] }>): CombinedChanges {
+  /** `start`: the path before the commits (none: the file is new); `end`: after them (none: deleted). */
+  interface Entry { start?: string; end?: string; parent?: string; rev: string }
+  const all: Entry[] = [];
+  const live = new Map<string, Entry>(); // files that exist after the commits so far, by path
+  const gone = new Map<string, Entry>(); // deleted files, by the path they were deleted at
+  const create = (e: Entry) => {
+    all.push(e);
+    return e;
+  };
+  const remove = (e: Entry, at: string, rev: string) => {
+    e.end = undefined;
+    e.rev = rev;
+    gone.set(at, e);
+  };
+  for (const c of commits) {
+    for (const f of c.files) {
+      if (f.kind === 'added') {
+        const e = gone.get(f.path); // deleted before and back now: changed
+        gone.delete(f.path);
+        const entry = e ?? create({ rev: c.hash });
+        entry.end = f.path;
+        entry.rev = c.hash;
+        live.set(f.path, entry);
+      } else if (f.kind === 'deleted') {
+        const e = live.get(f.path);
+        live.delete(f.path);
+        remove(e ?? create({ start: f.path, parent: c.parent, rev: c.hash }), f.path, c.hash);
+      } else if (f.kind === 'renamed' && f.origPath) {
+        const e = live.get(f.origPath) ?? create({ start: f.origPath, end: f.origPath, parent: c.parent, rev: c.hash });
+        live.delete(f.origPath);
+        const back = gone.get(f.path);
+        if (back) {
+          // Moved onto a path deleted before: that file is changed, the moved one's old path is gone.
+          gone.delete(f.path);
+          back.end = f.path;
+          back.rev = c.hash;
+          live.set(f.path, back);
+          remove(e, f.origPath, c.hash);
+        } else {
+          e.end = f.path;
+          e.rev = c.hash;
+          live.set(f.path, e);
+        }
+      } else {
+        const e = live.get(f.path) ?? create({ start: f.path, end: f.path, parent: c.parent, rev: c.hash });
+        e.rev = c.hash;
+        live.set(f.path, e);
+      }
+    }
+  }
+  const byPath = new Map<string, { file: FileEntry; revs: CombinedRevs }>();
+  for (const e of all) {
+    let file: FileEntry;
+    if (e.start === undefined && e.end === undefined) continue; // added and deleted again
+    if (e.start === undefined) file = { path: e.end!, kind: 'added', group: 'changes' };
+    else if (e.end === undefined) file = { path: e.start, kind: 'deleted', group: 'changes' };
+    else if (e.start !== e.end) file = { path: e.end, origPath: e.start, kind: 'renamed', group: 'changes' };
+    else file = { path: e.end, kind: 'modified', group: 'changes' };
+    byPath.set(file.path, { file, revs: e.start === undefined ? { rev: e.rev } : { parent: e.parent, rev: e.rev } });
+  }
+  const sorted = [...byPath.values()].sort((a, b) => (a.file.path < b.file.path ? -1 : a.file.path > b.file.path ? 1 : 0));
+  return {
+    files: sorted.map((x) => x.file),
+    revs: Object.fromEntries(sorted.map((x) => [x.file.path, x.revs])),
+  };
+}
 
 export function parseLog(out: string): LogCommit[] {
   const commits: LogCommit[] = [];
@@ -848,6 +984,24 @@ export function rebaseTodo(steps: RebaseStep[], messageFile: (message: string) =
   }
   endGroup();
   return lines;
+}
+
+/**
+ * Squash Commits: the `chosen` commits of `range` (oldest first) become one commit with `message`, at
+ * the place of the oldest of them, like JetBrains; the other commits keep their order.
+ */
+export function squashSteps(range: string[], chosen: Set<string>, message: string): RebaseStep[] {
+  const squashed = range.filter((h) => chosen.has(h));
+  const steps: RebaseStep[] = [];
+  for (const h of range) {
+    if (h === squashed[0]) {
+      steps.push({ hash: h, action: 'pick', message });
+      for (const s of squashed.slice(1)) steps.push({ hash: s, action: 'fixup' });
+    } else if (!chosen.has(h)) {
+      steps.push({ hash: h, action: 'pick' });
+    }
+  }
+  return steps;
 }
 
 /** Files that still contain conflict markers ("<<<<<<< " … ">>>>>>> "). */

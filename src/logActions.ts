@@ -6,7 +6,7 @@
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
-import { filesWithConflictMarkers, type Git, type HistoryRange, type OperationState, type RebaseStep } from './git';
+import { filesWithConflictMarkers, squashSteps, type Git, type HistoryRange, type OperationState, type RebaseStep } from './git';
 import type { Repository } from './gitApi';
 import { errorText, firstLine } from './util';
 
@@ -23,8 +23,19 @@ export interface BranchTarget {
 export interface CommitTarget {
   hash?: string;
   head?: boolean;
+  /** The commit is a merge; with several selected, one of them is. */
   merge?: boolean;
+  /** Several selected commits, in the order of the Log (newest first). */
+  hashes?: string[];
 }
+
+/** The commits an action is for: the selected ones (newest first), or the one clicked. */
+export function commitsOf(c: CommitTarget | undefined): string[] {
+  if (c?.hashes?.length) return c.hashes;
+  return c?.hash ? [c.hash] : [];
+}
+
+const short = (hash: string) => hash.slice(0, 8);
 
 export interface ActionsHost {
   git(): Git;
@@ -36,8 +47,8 @@ export interface ActionsHost {
   setDraftMessage(message: string): Promise<void>;
   /** Shows the Local Changes tab (conflicts to resolve). */
   showLocalChanges(): Promise<void>;
-  /** The Edit Commit Message dialog: the new message, or undefined when cancelled. */
-  editMessage(hint: string, message: string): Promise<string | undefined>;
+  /** The Edit Commit Message dialog (or Squash Commits): the new message, or undefined when cancelled. */
+  editMessage(hint: string, message: string, title?: string): Promise<string | undefined>;
   /** The Interactive Rebase dialog: the todo (oldest first), or undefined when cancelled. */
   chooseRebase(title: string, range: HistoryRange, from: string): Promise<RebaseStep[] | undefined>;
 }
@@ -247,10 +258,13 @@ export class LogActions {
 
   // ------------------------------------------------------------ commits
 
+  /** Cherry-Pick: several commits go oldest first, like JetBrains; a conflict stops at that commit. */
   async cherryPick(c: CommitTarget): Promise<void> {
-    const hash = c.hash;
-    if (!hash) return;
-    await this.run('Cherry-picking…', (r, g) => g.cherryPick(r, hash), `Cherry-picked ${hash.slice(0, 8)}`);
+    const hashes = commitsOf(c);
+    if (!hashes.length) return;
+    const n = hashes.length;
+    await this.run('Cherry-picking…', (r, g) => g.cherryPick(r, [...hashes].reverse(), !!c.merge),
+      n === 1 ? `Cherry-picked ${short(hashes[0])}` : `Cherry-picked ${n} commits`);
   }
 
   async checkoutRevision(c: CommitTarget): Promise<void> {
@@ -286,10 +300,13 @@ export class LogActions {
     await this.run('Resetting…', (r, g) => g.reset(r, hash, pick.mode), `Reset ${branch} to ${hash.slice(0, 8)}`);
   }
 
+  /** Revert Commit(s): several commits are reverted newest first, each by its own commit. */
   async revert(c: CommitTarget): Promise<void> {
-    const hash = c.hash;
-    if (!hash) return;
-    await this.run('Reverting…', (r, g) => g.revert(r, hash, !!c.merge), `Reverted ${hash.slice(0, 8)}`);
+    const hashes = commitsOf(c);
+    if (!hashes.length) return;
+    const n = hashes.length;
+    await this.run('Reverting…', (r, g) => g.revert(r, hashes, !!c.merge),
+      n === 1 ? `Reverted ${short(hashes[0])}` : `Reverted ${n} commits`);
   }
 
   /** The last commit back into local changes, its message into the commit message (JetBrains Undo Commit). */
@@ -337,18 +354,20 @@ export class LogActions {
     await this.run(`Tagging ${tag}…`, (r, g) => g.createTag(r, tag, hash), `Created tag ${tag}`);
   }
 
+  /** Create Patch…: one file with the commits, oldest first (`git am` applies them in that order). */
   async createPatch(c: CommitTarget): Promise<void> {
-    const hash = c.hash;
+    const hashes = commitsOf(c);
     const root = this.host.root();
-    if (!hash || !root) return;
+    if (!hashes.length || !root) return;
+    const name = hashes.length === 1 ? short(hashes[0]) : `${short(hashes[hashes.length - 1])}-${short(hashes[0])}`;
     const target = await vscode.window.showSaveDialog({
-      defaultUri: vscode.Uri.file(path.join(root, `${hash.slice(0, 8)}.patch`)),
+      defaultUri: vscode.Uri.file(path.join(root, `${name}.patch`)),
       filters: { Patch: ['patch', 'diff'] },
       title: 'Create Patch',
     });
     if (!target) return;
     try {
-      await fs.writeFile(target.fsPath, await this.host.git().formatPatch(root, hash));
+      await fs.writeFile(target.fsPath, await this.host.git().formatPatch(root, [...hashes].reverse()));
       vscode.window.setStatusBarMessage(`$(check) Saved ${path.basename(target.fsPath)}`, 4000);
     } catch (e) {
       void vscode.window.showErrorMessage(errorText(e));
@@ -411,6 +430,52 @@ export class LogActions {
     await this.run('Rebasing…', (root, git) => git.rewriteHistory(root, gitDir, range.base, steps), 'Interactive rebase finished');
   }
 
+  /** Drop Commits (several selected): they and their changes leave the branch; the rest is rebased. */
+  async dropCommits(c: CommitTarget): Promise<void> {
+    const hashes = commitsOf(c);
+    if (hashes.length < 2) return this.dropCommit(c);
+    const prepared = await this.prepareMany(hashes, 'drop them');
+    if (!prepared) return;
+    const { range, gitDir, chosen } = prepared;
+    const dropped = range.commits.filter((x) => chosen.has(x.hash));
+    const kept = range.commits.length - dropped.length;
+    const list = dropped.slice(-10).reverse().map((x) => `${short(x.hash)}  ${x.subject}`).join('\n')
+      + (dropped.length > 10 ? `\n…and ${dropped.length - 10} more` : '');
+    const answer = await vscode.window.showWarningMessage(
+      `Drop ${dropped.length} commits?`,
+      {
+        modal: true,
+        detail: `${list}\n\nThese commits and their changes leave the branch history.`
+          + (kept ? ` The ${kept} other commit${kept === 1 ? '' : 's'} after the oldest of them ${kept === 1 ? 'is' : 'are'} rebased.` : '')
+          + (range.pushed.length ? ' Some of them have already been pushed: the branch will need a force push.' : ''),
+      },
+      'Drop',
+    );
+    if (answer !== 'Drop') return;
+    await this.run('Dropping commits…', (root, git) => git.rewriteHistory(root, gitDir, range.base,
+      range.commits.map((x) => ({ hash: x.hash, action: chosen.has(x.hash) ? 'drop' : 'pick' }))), `Dropped ${dropped.length} commits`);
+  }
+
+  /**
+   * Squash Commits… (several selected): one commit with a message from the dialog, at the place of the
+   * oldest of them, like JetBrains; commits between them stay, after it.
+   */
+  async squashCommits(c: CommitTarget): Promise<void> {
+    const hashes = commitsOf(c);
+    if (hashes.length < 2) return;
+    const prepared = await this.prepareMany(hashes, 'squash them');
+    if (!prepared) return;
+    const { range, gitDir, chosen } = prepared;
+    const squashed = range.commits.filter((x) => chosen.has(x.hash)); // oldest first
+    if (range.pushed.length && !(await confirmRewrite(range.pushed.length, 'Squashing'))) return;
+    const hint = `${squashed.length} commits: ${squashed.slice(0, 6).map((x) => short(x.hash)).join(', ')}${squashed.length > 6 ? ', …' : ''}`;
+    const combined = squashed.map((x) => range.messages[x.hash] ?? x.subject).join('\n\n');
+    const message = await this.host.editMessage(hint, combined, 'Squash Commits');
+    if (message === undefined || !message.trim()) return;
+    const steps = squashSteps(range.commits.map((x) => x.hash), chosen, message);
+    await this.run('Squashing commits…', (root, git) => git.rewriteHistory(root, gitDir, range.base, steps), `Squashed ${squashed.length} commits`);
+  }
+
   /**
    * What a history edit from a commit needs, or undefined after telling why it can't be done: no
    * operation in progress, the commit in the current branch, and no merges to flatten (a new message
@@ -423,12 +488,8 @@ export class LogActions {
     const root = this.host.root();
     if (!hash || !root) return undefined;
     const git = this.host.git();
-    const gitDir = await git.gitDir(root);
-    const op = await git.operationState(root, gitDir);
-    if (op) {
-      void vscode.window.showInformationMessage(`Finish or abort the ${OPERATION_NAMES[op.kind]} first: see the bar above Local Changes.`);
-      return undefined;
-    }
+    const gitDir = await this.idleGitDir(root);
+    if (!gitDir) return undefined;
     const range = await git.historyFrom(root, hash);
     if (!range) {
       void vscode.window.showInformationMessage(`${hash.slice(0, 8)} is not in the current branch: check out its branch to ${what}.`);
@@ -440,6 +501,49 @@ export class LogActions {
       return undefined;
     }
     return { hash, range, gitDir, isHead };
+  }
+
+  /**
+   * Like prepareEdit, for several commits (newest first, as the Log lists them): all of them in the
+   * current branch and no merges from the oldest of them up to HEAD.
+   */
+  private async prepareMany(hashes: string[], what: string): Promise<
+    { range: HistoryRange; gitDir: string; chosen: Set<string> } | undefined
+  > {
+    const root = this.host.root();
+    if (!root) return undefined;
+    const gitDir = await this.idleGitDir(root);
+    if (!gitDir) return undefined;
+    // Without merges the history up to HEAD is a line, and the Log lists it newest first.
+    const git = this.host.git();
+    const range = await git.historyFrom(root, hashes[hashes.length - 1]);
+    const chosen = new Set(hashes);
+    const inRange = range ? range.commits.filter((x) => chosen.has(x.hash)).length : 0;
+    const merges = `Can't ${what}: there are merge commits among them or after them up to HEAD, and a rebase would flatten them.`;
+    if (!range || inRange !== chosen.size) {
+      // Commits of the selection that HEAD doesn't have: none means the history isn't a line.
+      const outside = Number((await git.text(root, ['rev-list', '--count', ...hashes, '--not', 'HEAD', '--']).catch(() => '1')).trim());
+      void vscode.window.showInformationMessage(outside === 0 ? merges
+        : `Not all of the selected commits are in the current branch: check out their branch to ${what}.`);
+      return undefined;
+    }
+    if (range.hasMerges) {
+      void vscode.window.showInformationMessage(merges);
+      return undefined;
+    }
+    return { range, gitDir, chosen };
+  }
+
+  /** The repository's git directory, or undefined after saying that an operation has to be finished first. */
+  private async idleGitDir(root: string): Promise<string | undefined> {
+    const git = this.host.git();
+    const gitDir = await git.gitDir(root);
+    const op = await git.operationState(root, gitDir);
+    if (op) {
+      void vscode.window.showInformationMessage(`Finish or abort the ${OPERATION_NAMES[op.kind]} first: see the bar above Local Changes.`);
+      return undefined;
+    }
+    return gitDir;
   }
 
   // ------------------------------------------------------------ stopped operations

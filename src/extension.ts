@@ -1,7 +1,7 @@
 import * as vscode from 'vscode';
 import { DiffWindow } from './diffWindow';
 import { MessageDialog, RebaseDialog } from './historyDialogs';
-import type { BranchTarget, CommitTarget } from './logActions';
+import { commitsOf, type BranchTarget, type CommitTarget } from './logActions';
 import { HEAD_SCHEME, LocalChangesView, type RowContext } from './panel';
 import { PushDialog } from './push';
 import type { PushTags, RebaseStep, StashAction } from './shared/protocol';
@@ -57,18 +57,24 @@ export function activate(ctx: vscode.ExtensionContext): void {
     cmd('jbCommitPanel.skipCommit', () => view.actions.skipCommit()),
     cmd('jbCommitPanel.abortOperation', () => view.actions.abortOperation()),
 
-    // Context menu of a commit in the Log.
+    // Context menu of a commit in the Log; with several commits selected, `hashes` has all of them.
     cmd('jbCommitPanel.log.copyHash', (c: CommitTarget) => c?.hash && view.log.handle({ type: 'copy', text: c.hash })),
-    cmd('jbCommitPanel.log.showDiff', (c: CommitTarget) => c?.hash && view.log.handle({ type: 'logShowDiff', hash: c.hash })),
+    cmd('jbCommitPanel.log.copyHashes', (c: CommitTarget) => commitsOf(c).length
+      && view.log.handle({ type: 'copy', text: commitsOf(c).join(' ') })),
+    cmd('jbCommitPanel.log.showDiff', (c: CommitTarget) => c?.hash
+      && view.log.handle({ type: 'logShowDiff', hash: c.hash, hashes: c.hashes })),
     cmd('jbCommitPanel.log.compareLocal', (c: CommitTarget) => c?.hash && view.showWorkingTreeDiff(c.hash, c.hash.slice(0, 8))),
     cmd('jbCommitPanel.log.createPatch', (c: CommitTarget) => view.actions.createPatch(c)),
     cmd('jbCommitPanel.log.cherryPick', (c: CommitTarget) => view.actions.cherryPick(c)),
     cmd('jbCommitPanel.log.checkoutRevision', (c: CommitTarget) => view.actions.checkoutRevision(c)),
     cmd('jbCommitPanel.log.reset', (c: CommitTarget) => view.actions.reset(c)),
     cmd('jbCommitPanel.log.revert', (c: CommitTarget) => view.actions.revert(c)),
+    cmd('jbCommitPanel.log.revertCommits', (c: CommitTarget) => view.actions.revert(c)),
     cmd('jbCommitPanel.log.undoCommit', (c: CommitTarget) => view.actions.undoCommit(c)),
     cmd('jbCommitPanel.log.editMessage', (c: CommitTarget) => view.actions.editMessage(c)),
     cmd('jbCommitPanel.log.dropCommit', (c: CommitTarget) => view.actions.dropCommit(c)),
+    cmd('jbCommitPanel.log.dropCommits', (c: CommitTarget) => view.actions.dropCommits(c)),
+    cmd('jbCommitPanel.log.squashCommits', (c: CommitTarget) => view.actions.squashCommits(c)),
     cmd('jbCommitPanel.log.interactiveRebase', (c: CommitTarget) => view.actions.interactiveRebase(c)),
     cmd('jbCommitPanel.log.newBranch', (c: CommitTarget) => c?.hash && view.actions.newBranch(c.hash, c.hash.slice(0, 8))),
     cmd('jbCommitPanel.log.newTag', (c: CommitTarget) => view.actions.newTag(c)),

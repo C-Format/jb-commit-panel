@@ -3,7 +3,7 @@
 // another commit replaces its content.
 import * as path from 'node:path';
 import * as vscode from 'vscode';
-import type { Git } from './git';
+import type { CombinedRevs, Git } from './git';
 import type { IconResolver } from './icons';
 import { modalEditorsEnabled, ModalSize, openModalEditor } from './modal';
 import type { DiffMessage, DiffWindowPrefs, FileEntry, FromWebview, SyntaxPalette, ToWebview } from './shared/protocol';
@@ -36,6 +36,8 @@ export interface CommitDiff {
   /** Show Diff with Working Tree / Compare with Local: `parent` (named `parentLabel`) against the files on disk. */
   workingTree?: boolean;
   parentLabel?: string;
+  /** Changes of several commits together: each file from its own `parent` to its own `rev`. */
+  revs?: Record<string, CombinedRevs>;
 }
 
 export class DiffWindow implements vscode.Disposable {
@@ -182,6 +184,8 @@ export class DiffWindow implements vscode.Disposable {
     const entry = c?.files.find((f) => f.path === relPath);
     if (!c || !root || !entry) return undefined;
     if (c.workingTree && c.parent) return workingTreeDiff(this.host.git(), root, entry, c.parent, c.parentLabel ?? c.parent.slice(0, 8), requestId);
+    const revs = c.revs?.[entry.path];
+    if (revs) return revisionDiff(this.host.git(), root, entry, revs.parent, revs.rev, requestId);
     return revisionDiff(this.host.git(), root, entry, c.parent, c.hash, requestId, c.untrackedRev);
   }
 

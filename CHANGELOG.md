@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.12.0
+
+- Log: select several commits (Shift-click, ⌘-click, Shift+↑ ↓, ⌘A). The files pane shows their changes together, the details pane each commit, and Show Diff opens those changes together.
+- With several commits selected: **Cherry-Pick** (oldest first), **Revert Commits** (newest first), **Drop Commits…**, **Squash Commits…** (one commit with a new message, at the place of the oldest), **Create Patch…** (one file) and **Copy Revision Numbers**. ⌘C copies all the selected hashes.
+- Cherry-Pick of a merge commit takes its changes against the first parent, as Revert already did.
+
 ## 0.11.0
 
 - Log, branches: **Compare with Current Branch** (the commits of the branch that the current one doesn't have, ⇄ Swap for the other way; also on the toolbar) and **Show Diff with Working Tree**.

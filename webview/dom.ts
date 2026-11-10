@@ -16,7 +16,7 @@ export function isDark(): boolean {
   return c.contains('vscode-dark') || (c.contains('vscode-high-contrast') && !c.contains('vscode-high-contrast-light'));
 }
 
-const isMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
+export const isMac = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent);
 
 /** ⌘ on macOS, Ctrl elsewhere. */
 export function primaryMod(e: KeyboardEvent | MouseEvent): boolean {

@@ -4,10 +4,25 @@
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 import type { CommitDiff } from './diffWindow';
-import type { Git, LogQuery } from './git';
+import type { CombinedRevs, Git, LogQuery } from './git';
 import type { IconResolver } from './icons';
 import type { CommitDetails, FileEntry, FromWebview, LogFilter, ToWebview } from './shared/protocol';
 import { errorText } from './util';
+
+/** Several selected commits: their changes together are shown for up to this many. */
+const MAX_COMBINED = 100;
+/** …and the details of up to this many. */
+const MAX_DETAILS = 50;
+
+/** Several selected commits (newest first): details, and their changes together unless there are too many. */
+interface Selection {
+  key: string;
+  commits: CommitDetails[];
+  total: number;
+  files: FileEntry[];
+  revs: Record<string, CombinedRevs>;
+  tooMany: boolean;
+}
 
 export interface LogHost {
   git(): Git;
@@ -28,6 +43,7 @@ export class GitLog {
   private signature?: string;
   private detailsSeq = 0;
   private lastDetails?: { hash: string; details: CommitDetails; files: FileEntry[] };
+  private lastSelection?: Selection;
 
   constructor(private readonly host: LogHost) {}
 
@@ -46,13 +62,15 @@ export class GitLog {
         await this.load(m.requestId, m.filter, m.skip, m.count);
         break;
       case 'logSelect':
-        await this.select(m.hash);
+        if (m.hashes && m.hashes.length > 1) await this.selectMany(m.hashes);
+        else await this.select(m.hash);
         break;
       case 'logPick':
         await this.pick(m.kind, m.filter);
         break;
       case 'logShowDiff':
-        await this.showDiff(m.hash, m.path);
+        if (m.hashes && m.hashes.length > 1) await this.showDiffMany(m.hashes, m.path);
+        else await this.showDiff(m.hash, m.path);
         break;
       case 'copy':
         await vscode.env.clipboard.writeText(m.text);
@@ -70,6 +88,7 @@ export class GitLog {
   reset(): void {
     this.signature = undefined;
     this.lastDetails = undefined;
+    this.lastSelection = undefined;
     if (this.used) this.host.post({ type: 'logChanged' });
   }
 
@@ -141,23 +160,81 @@ export class GitLog {
       const files = await git.commitChanges(root, details.hash, details.parents[0]);
       if (seq !== this.detailsSeq) return;
       this.lastDetails = { hash, details, files };
-      const toUri = (u: vscode.Uri) => this.host.panelUri(u);
-      const withIcons = files.map((f) => ({ ...f, icon: this.host.icons.resolve(f.path, toUri) }));
-      const folder = this.host.icons.folderIcons(toUri);
-      this.host.post({
-        type: 'logDetails',
-        hash,
-        details,
-        files: withIcons,
-        folderIcon: folder.closed,
-        folderOpenIcon: folder.open,
-        iconCss: this.host.icons.css([...withIcons.map((f) => f.icon), folder.closed, folder.open], toUri),
-      });
+      this.host.post({ type: 'logDetails', hash, details, ...this.withIcons(files) });
       const branches = await git.branchesContaining(root, details.hash).catch(() => []);
       if (seq === this.detailsSeq) this.host.post({ type: 'logContains', hash, branches });
     } catch (e) {
       if (seq === this.detailsSeq) this.host.post({ type: 'logDetails', hash, files: [], error: errorText(e), iconCss: '' });
     }
+  }
+
+  /** Several selected commits: their details and their changes together, like JetBrains. */
+  private async selectMany(hashes: string[]): Promise<void> {
+    const root = this.host.root();
+    if (!root) return;
+    const seq = ++this.detailsSeq;
+    const key = hashes.join(',');
+    try {
+      const s = await this.selection(root, hashes);
+      if (seq !== this.detailsSeq) return;
+      this.host.post({
+        type: 'logDetails',
+        hash: key,
+        commits: s.commits.slice(0, MAX_DETAILS),
+        total: s.total,
+        notice: s.tooMany ? `Select at most ${MAX_COMBINED} commits to see their changes` : undefined,
+        ...this.withIcons(s.files),
+      });
+    } catch (e) {
+      if (seq === this.detailsSeq) this.host.post({ type: 'logDetails', hash: key, files: [], error: errorText(e), iconCss: '' });
+    }
+  }
+
+  private async selection(root: string, hashes: string[]): Promise<Selection> {
+    const key = hashes.join(',');
+    if (this.lastSelection?.key === key) return this.lastSelection;
+    const git = this.host.git();
+    const tooMany = hashes.length > MAX_COMBINED;
+    const commits = await git.commitsDetails(root, tooMany ? hashes.slice(0, MAX_DETAILS) : hashes);
+    // The Log lists children before parents, so the other way round parents come first.
+    const { files, revs } = tooMany ? { files: [], revs: {} } : await git.combinedChanges(root, [...commits].reverse());
+    this.lastSelection = { key, commits, total: hashes.length, files, revs, tooMany };
+    return this.lastSelection;
+  }
+
+  /** Files with their icons for the panel webview. */
+  private withIcons(files: FileEntry[]): Pick<Extract<ToWebview, { type: 'logDetails' }>, 'files' | 'folderIcon' | 'folderOpenIcon' | 'iconCss'> {
+    const toUri = (u: vscode.Uri) => this.host.panelUri(u);
+    const withIcons = files.map((f) => ({ ...f, icon: this.host.icons.resolve(f.path, toUri) }));
+    const folder = this.host.icons.folderIcons(toUri);
+    return {
+      files: withIcons,
+      folderIcon: folder.closed,
+      folderOpenIcon: folder.open,
+      iconCss: this.host.icons.css([...withIcons.map((f) => f.icon), folder.closed, folder.open], toUri),
+    };
+  }
+
+  /** The diff window with the changes of several commits together. */
+  private async showDiffMany(hashes: string[], selected: string | undefined): Promise<void> {
+    const root = this.host.root();
+    if (!root) return;
+    const s = await this.selection(root, hashes);
+    if (s.tooMany) {
+      void vscode.window.showInformationMessage(`Select at most ${MAX_COMBINED} commits to see their changes.`);
+      return;
+    }
+    if (!s.files.length) {
+      void vscode.window.showInformationMessage('No changes in these commits.');
+      return;
+    }
+    await this.host.showDiff({
+      hash: s.commits[0].hash,
+      title: `Changes in ${s.total} commits`,
+      files: s.files,
+      revs: s.revs,
+      selected: selected && s.revs[selected] ? selected : s.files[0].path,
+    });
   }
 
   private async showDiff(hash: string, selected: string | undefined): Promise<void> {

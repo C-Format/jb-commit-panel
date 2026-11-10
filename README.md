@@ -49,12 +49,15 @@ Prefer the commit form inside the panel? Turn on **Use non-modal commit interfac
 - Filters: "Text or hash" (`.*` for a regular expression, `Cc` to match case), Branch, User, Date and Paths. The button shows the active value, × clears it.
 - On the right, the changed files and details of the selected commit: message, hash, author, date and the branches that contain it.
 - Double-click a file or a commit to open the commit's diff window: its files on the left, the diff on the right.
+- Select several commits with Shift-click, ⌘-click or Shift+↑ ↓: the files on the right are their changes together, below them the details of each one, and the diff window shows those changes together too.
 
 **Branch actions** (right-click a branch): Checkout, New Branch from Selected…, Checkout and Rebase onto Current Branch, Compare with Current Branch, Show Diff with Working Tree, Rebase Current Branch onto Selected, Merge into Current Branch, Update, Push…, Rename…, Delete. The toolbar next to the branches has New Branch, Update, Delete, Compare and Fetch.
 
 **Compare with Current Branch** shows the commits of the branch that the current one doesn't have; ⇄ Swap shows the other way round, × ends the comparison. **Show Diff with Working Tree** (a branch) and **Compare with Local** (a commit) open the diff window with every file that differs from your working tree.
 
 **Commit actions** (right-click a commit): Copy Revision Number, Create Patch…, Show Diff, Compare with Local, Cherry-Pick, Checkout Revision, Reset Current Branch to Here…, Revert Commit, Undo Commit…, Edit Commit Message… (F2), Drop Commit…, Interactively Rebase from Here…, New Branch…, New Tag…, Go to Child Commit, Go to Parent Commit.
+
+**With several commits selected**: Copy Revision Numbers, Create Patch… (one file, oldest commit first), Show Diff, Cherry-Pick (oldest first), Revert Commits (newest first), Drop Commits… and Squash Commits…. Squash Commits… asks for the message and makes one commit at the place of the oldest selected one; the commits between them stay, after it. A cherry-pick or revert that stops on a conflict goes on with the rest of the commits after Continue.
 
 **Interactively Rebase from Here…** opens a dialog with the commits from the selected one up to the latest, newest first like the log. Mark each one Pick, Reword, Squash, Fixup or Drop (P, R, S, F, D), and move them with ⌥↑ and ⌥↓. Squash and fixup go into the kept commit below them; with several commits selected, into the oldest of them. The message of a reworded or squashed commit is edited below the list. Start Rebasing runs it.
 
@@ -89,8 +92,9 @@ On Windows and Linux use Ctrl instead of ⌘ and Alt instead of ⌥.
 | Push dialog | Esc or a click outside | Cancel |
 | Diff | F7, ⇧F7 | Next or previous change |
 | Log | ↑ ↓ PgUp PgDn | Select a commit |
+| Log | Shift+↑ ↓, Shift-click, ⌘-click, ⌘A | Select several commits, all of them |
 | Log | Enter, ⌘D, double-click | The commit's diff window |
-| Log | ⌘C | Copy the commit hash |
+| Log | ⌘C | Copy the commit hash (several: separated by spaces) |
 | Log | F2 | Edit Commit Message… |
 | Branches | Enter, double-click | Show only this branch |
 | Branches | Delete | Delete the branch |

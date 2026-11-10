@@ -260,10 +260,18 @@ window.acquireVsCodeApi = () => ({
       window.postMessage({ type: 'logCommits', requestId: m.requestId, skip: m.skip, commits, hasMore: m.skip + m.count < all.length }, '*');
     }
     if (m.type === 'logSelect') {
+      const details = (c, body) => ({ hash: c.hash, parents: c.parents, author: c.author, email: c.email, time: c.time, committer: c.author, committerEmail: c.email, committerTime: c.time,
+        message: c.subject + (body ? '\\n\\nОбъекты тенанта видны только в его приложении: фильтр по tenant_id\\nв API и в выдаче камер.' : '') });
+      if (m.hashes) {
+        // Several commits: their details and their changes together.
+        const commits = m.hashes.slice(0, 50).map((h) => details(LOG.commits.find((x) => x.hash === h), false));
+        window.postMessage({ type: 'logDetails', hash: m.hashes.join(','), commits, total: m.hashes.length, files: LOG.files.slice(0, 3), iconCss: '',
+          folderIcon: STATE.folderIcon, folderOpenIcon: STATE.folderOpenIcon }, '*');
+        return;
+      }
       const c = LOG.commits.find((x) => x.hash === m.hash);
       window.postMessage({ type: 'logDetails', hash: m.hash, files: LOG.files, iconCss: '', folderIcon: STATE.folderIcon, folderOpenIcon: STATE.folderOpenIcon,
-        details: { hash: c.hash, parents: c.parents, author: c.author, email: c.email, time: c.time, committer: c.author, committerEmail: c.email, committerTime: c.time,
-          message: c.subject + '\\n\\nОбъекты тенанта видны только в его приложении: фильтр по tenant_id\\nв API и в выдаче камер.' } }, '*');
+        details: details(c, true) }, '*');
       setTimeout(() => window.postMessage({ type: 'logContains', hash: m.hash, branches: ['master', 'origin/master'] }, '*'), 50);
     }
   },
@@ -296,6 +304,12 @@ ${o.script ? `window.addEventListener('load', () => setTimeout(() => { ${o.scrip
   page('stash', { ui: { ...base, tab: 'stash', stash: { leftWidth: 520, mode: 'unified', collapse: true, expanded: ['s0'.padEnd(40, '0')] } } });
   page('log-compare', { ui: { ...base, ...logUi }, script: `window.postMessage({ type: 'logCompare', base: 'master', head: 'feature/log' }, '*');` });
   page('log-selected', { ui: { ...base, ...logUi }, script: `document.querySelector('.commit-row[data-i="3"]').dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));` });
+  page('log-multi', {
+    ui: { ...base, ...logUi },
+    script: `document.querySelector('.commit-row[data-i="2"]').dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+      document.querySelector('.commit-row[data-i="5"]').dispatchEvent(new MouseEvent('mousedown', { bubbles: true, shiftKey: true }));
+      document.getElementById('lgList').focus();`,
+  });
   page('diffwin', {
     view: 'diff',
     init: {
