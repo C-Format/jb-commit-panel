@@ -1,0 +1,415 @@
+/* JetBrains-like Local Changes panel. Colors come from the VS Code theme via --vscode-* variables. */
+
+:root {
+  --left-width: 420px;
+  --row-height: 24px;
+  --accent: var(--vscode-button-background);
+  --accent-fg: var(--vscode-button-foreground);
+  --border: var(--vscode-panel-border, rgba(128, 128, 128, 0.35));
+  --muted: var(--vscode-descriptionForeground);
+}
+
+/* JetBrains diff colors */
+body.vscode-dark, body.vscode-high-contrast {
+  --jb-ins-line: #2b4130;
+  --jb-ins-word: #3d6447;
+  --jb-mod-line: #283b55;
+  --jb-mod-word: #385a85;
+  --jb-del-line: #3b3e42;
+  --jb-del-word: #565a60;
+  --jb-wave: #6f737a;
+}
+body.vscode-light, body.vscode-high-contrast-light {
+  --jb-ins-line: #e2f3e1;
+  --jb-ins-word: #bde5bc;
+  --jb-mod-line: #e1eafb;
+  --jb-mod-word: #c2d5f7;
+  --jb-del-line: #ececec;
+  --jb-del-word: #d2d2d2;
+  --jb-wave: #a8adbd;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  overflow: hidden;
+}
+
+body {
+  background: var(--vscode-panel-background, var(--vscode-editor-background));
+  color: var(--vscode-foreground);
+  font-family: var(--vscode-font-family);
+  font-size: var(--vscode-font-size);
+}
+
+#app, .layout { height: 100%; }
+
+.layout {
+  display: flex;
+  min-width: 0;
+}
+
+.left {
+  display: flex;
+  width: var(--left-width);
+  min-width: 240px;
+  flex: none;
+}
+.layout.no-diff .left { flex: 1; width: auto; }
+.layout.no-diff .splitter, .layout.no-diff .right { display: none; }
+
+/* ------------------------------------------------------------ toolbars */
+
+.vtoolbar {
+  width: 32px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding-top: 4px;
+  border-right: 1px solid var(--border);
+}
+.vsep { width: 18px; height: 1px; margin: 4px 0; background: var(--border); }
+.hsep { width: 1px; height: 18px; margin: 0 4px; background: var(--border); }
+
+.tb {
+  width: 26px;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: none;
+  color: var(--vscode-icon-foreground, var(--vscode-foreground));
+  cursor: pointer;
+  flex: none;
+}
+.tb:hover { background: var(--vscode-toolbar-hoverBackground); }
+.tb:active { background: var(--vscode-toolbar-activeBackground, var(--vscode-toolbar-hoverBackground)); }
+.tb.on {
+  background: var(--vscode-inputOption-activeBackground);
+  border-color: var(--vscode-inputOption-activeBorder, transparent);
+}
+.tb:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: -1px; }
+
+/* ------------------------------------------------------------ changes tree */
+
+.changes {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.repo-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--border);
+}
+.repo-bar[hidden] { display: none; }
+.repo-bar select {
+  flex: 1;
+  min-width: 0;
+  background: var(--vscode-dropdown-background);
+  color: var(--vscode-dropdown-foreground);
+  border: 1px solid var(--vscode-dropdown-border, transparent);
+  border-radius: 3px;
+  padding: 2px 4px;
+  font: inherit;
+}
+
+.tree {
+  flex: 1;
+  overflow: auto;
+  padding: 4px 0;
+  outline: none;
+}
+
+.row {
+  height: var(--row-height);
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding-left: calc(6px + var(--depth) * 18px);
+  padding-right: 8px;
+  margin: 0 4px;
+  border-radius: 4px;
+  white-space: nowrap;
+  cursor: default;
+  user-select: none;
+}
+.row:hover { background: var(--vscode-list-hoverBackground); }
+.row.selected { background: var(--vscode-list-inactiveSelectionBackground); }
+.tree:focus .row.selected {
+  background: var(--vscode-list-activeSelectionBackground);
+  color: var(--vscode-list-activeSelectionForeground);
+}
+.tree:focus .row.selected .name,
+.tree:focus .row.selected .hint { color: var(--vscode-list-activeSelectionForeground); }
+
+.twisty { width: 16px; flex: none; text-align: center; color: var(--muted); }
+.twisty.codicon { font-size: 14px; cursor: pointer; }
+
+.icon { width: 16px; height: 16px; flex: none; display: inline-flex; align-items: center; justify-content: center; }
+img.icon { object-fit: contain; }
+.icon.codicon { font-size: 16px; color: var(--muted); }
+.font-icon::before { font-size: 16px; line-height: 16px; }
+
+.name { overflow: hidden; text-overflow: ellipsis; }
+.hint { color: var(--muted); overflow: hidden; text-overflow: ellipsis; margin-left: 2px; }
+.group .name, .dir .name { color: var(--vscode-foreground); }
+.group .name { font-weight: 600; }
+
+.kind-modified .name { color: var(--vscode-gitDecoration-modifiedResourceForeground); }
+.kind-added .name { color: var(--vscode-gitDecoration-addedResourceForeground); }
+.kind-deleted .name { color: var(--vscode-gitDecoration-deletedResourceForeground); }
+.kind-renamed .name { color: var(--vscode-gitDecoration-renamedResourceForeground); }
+.kind-unversioned .name { color: var(--vscode-gitDecoration-untrackedResourceForeground); }
+.kind-conflict .name { color: var(--vscode-gitDecoration-conflictingResourceForeground); }
+
+.placeholder {
+  padding: 24px 16px;
+  text-align: center;
+  color: var(--muted);
+}
+.placeholder.small { padding: 6px 16px; text-align: left; }
+.placeholder.error { color: var(--vscode-errorForeground); white-space: pre-wrap; text-align: left; }
+
+/* JetBrains-style checkbox */
+.check {
+  position: relative;
+  width: 14px;
+  height: 14px;
+  flex: none;
+  border-radius: 3px;
+  border: 1px solid var(--vscode-checkbox-border, var(--vscode-input-border, #6f737a));
+  background: var(--vscode-checkbox-background, transparent);
+  cursor: pointer;
+}
+.check.on, .check.mixed { background: var(--accent); border-color: var(--accent); }
+.check.on::after {
+  content: '';
+  position: absolute;
+  left: 4px;
+  top: 1px;
+  width: 3px;
+  height: 7px;
+  border: solid var(--accent-fg);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+.check.mixed::after {
+  content: '';
+  position: absolute;
+  left: 2px;
+  right: 2px;
+  top: 5px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--accent-fg);
+}
+
+/* ------------------------------------------------------------ commit form */
+
+.commit {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 8px 8px;
+  border-top: 1px solid var(--border);
+}
+.commit-options { display: flex; align-items: center; gap: 8px; min-height: 20px; }
+.opt { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; user-select: none; }
+.branch { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); overflow: hidden; white-space: nowrap; }
+.branch .codicon { font-size: 14px; }
+.merging {
+  margin-left: 4px;
+  padding: 0 5px;
+  border-radius: 3px;
+  background: var(--vscode-badge-background);
+  color: var(--vscode-badge-foreground);
+  font-size: 11px;
+}
+
+textarea#message {
+  resize: vertical;
+  min-height: 64px;
+  height: 84px;
+  max-height: 50vh;
+  padding: 6px 8px;
+  border-radius: 4px;
+  border: 1px solid var(--vscode-input-border, var(--border));
+  background: var(--vscode-input-background);
+  color: var(--vscode-input-foreground);
+  font-family: var(--vscode-editor-font-family);
+  font-size: var(--vscode-editor-font-size);
+  line-height: 1.4;
+  outline: none;
+}
+textarea#message:focus { border-color: var(--vscode-focusBorder); }
+textarea#message::placeholder { color: var(--vscode-input-placeholderForeground); }
+
+.commit-buttons { display: flex; align-items: center; gap: 8px; }
+.btn {
+  height: 26px;
+  padding: 0 14px;
+  border-radius: 4px;
+  border: 1px solid transparent;
+  font: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.btn.primary { background: var(--vscode-button-background); color: var(--vscode-button-foreground); }
+.btn.primary:hover { background: var(--vscode-button-hoverBackground); }
+.btn.secondary {
+  background: var(--vscode-button-secondaryBackground, transparent);
+  color: var(--vscode-button-secondaryForeground, var(--vscode-foreground));
+  border-color: var(--vscode-button-border, var(--border));
+}
+.btn.secondary:hover { background: var(--vscode-button-secondaryHoverBackground); }
+.btn:disabled { opacity: 0.5; cursor: default; }
+.btn:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 1px; }
+.commit-status { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.commit-status.error { color: var(--vscode-errorForeground); }
+body.busy .commit-status::before {
+  content: '';
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 6px;
+  border: 2px solid var(--muted);
+  border-top-color: transparent;
+  border-radius: 50%;
+  vertical-align: -1px;
+  animation: spin 0.8s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+
+/* ------------------------------------------------------------ diff pane */
+
+.splitter {
+  width: 5px;
+  margin: 0 -2px;
+  z-index: 1;
+  flex: none;
+  cursor: col-resize;
+}
+.splitter:hover, .splitter:active { background: var(--vscode-sash-hoverBorder, var(--vscode-focusBorder)); }
+
+.right {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  border-left: 1px solid var(--border);
+}
+
+.diff-toolbar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 34px;
+  margin: 4px 6px 0;
+  padding: 0 4px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.file-pos { color: var(--vscode-textLink-foreground); padding: 0 4px; white-space: nowrap; }
+.diff-count { color: var(--vscode-foreground); padding: 0 8px; white-space: nowrap; }
+.spacer { flex: 1; }
+.seg { display: inline-flex; gap: 2px; padding: 2px; border-radius: 6px; background: var(--vscode-input-background); }
+.seg .tb { width: 30px; }
+
+.diff-header {
+  flex: none;
+  padding: 4px 6px 4px;
+  color: var(--vscode-foreground);
+  border-bottom: 1px solid var(--border);
+  min-height: 0;
+}
+.diff-header:empty { display: none; }
+.diff-header .line { padding: 2px 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.diff-header .line:first-child { color: var(--muted); }
+.diff-header.split { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.diff-header.split .side { padding: 2px 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.diff-header.split .side:first-child { color: var(--muted); }
+
+.diff-body { flex: 1; position: relative; min-height: 0; }
+.diff-host { position: absolute; inset: 0; background: var(--vscode-editor-background); }
+.diff-empty {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+  background: var(--vscode-editor-background);
+}
+.diff-empty[hidden] { display: none; }
+
+/* CodeMirror inside the diff pane */
+.diff-host > .cm-mergeView { height: 100%; }
+.diff-host > .cm-editor { height: 100%; }
+.diff-host .cm-mergeViewEditor + .cm-mergeViewEditor { border-left: 1px solid var(--border); }
+.diff-host .cm-content ::selection,
+.diff-host .cm-line::selection { background: var(--vscode-editor-selectionBackground); }
+
+/* Neutralize @codemirror/merge's own colors, then paint JetBrains ones. */
+.diff-host .cm-changedLine,
+.diff-host .cm-inlineChangedLine { background-color: transparent !important; }
+.diff-host .cm-changedText { background: none !important; }
+.diff-host .cm-line.jb-ins { background-color: var(--jb-ins-line) !important; }
+.diff-host .cm-line.jb-mod { background-color: var(--jb-mod-line) !important; }
+.diff-host .cm-line.jb-del { background-color: var(--jb-del-line) !important; }
+.diff-host .jb-ins .cm-changedText { background: var(--jb-ins-word) !important; border-radius: 2px; }
+.diff-host .jb-mod .cm-changedText { background: var(--jb-mod-word) !important; border-radius: 2px; }
+.diff-host .jb-del .cm-changedText { background: var(--jb-del-word) !important; border-radius: 2px; }
+.diff-host .jb-whole .cm-changedText { background: none !important; }
+
+/* Unified view: old lines are rendered as a block above the new ones. */
+.diff-host .cm-deletedChunk {
+  background-color: var(--jb-del-line) !important;
+  padding-left: 6px;
+}
+.diff-host .cm-deletedChunk:not(:has(.cm-deletedLine)) { display: none; }
+.diff-host .cm-deletedChunk .cm-deletedText { background: var(--jb-del-word) !important; border-radius: 2px; }
+.diff-host .cm-deletedChunk del,
+.diff-host .cm-deletedChunk .cm-deletedLine { text-decoration: none; }
+
+/* Collapsed unchanged fragments: JetBrains draws a wavy line. */
+.diff-host .cm-collapsedLines {
+  position: relative;
+  height: 20px;
+  padding: 0 !important;
+  background: none !important;
+  color: transparent !important;
+  font-size: 11px;
+  line-height: 20px;
+  text-align: center;
+  cursor: pointer;
+}
+.diff-host .cm-collapsedLines::before {
+  content: '' !important;
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 5px;
+  height: 10px;
+  margin: 0 !important;
+  background-color: var(--jb-wave);
+  -webkit-mask: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='10'><path d='M0 5 Q3 1 6 5 T12 5' fill='none' stroke='black' stroke-width='1.2'/></svg>") repeat-x left center;
+  mask: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='10'><path d='M0 5 Q3 1 6 5 T12 5' fill='none' stroke='black' stroke-width='1.2'/></svg>") repeat-x left center;
+}
+.diff-host .cm-collapsedLines::after { content: none !important; }
+.diff-host .cm-collapsedLines:hover { color: var(--vscode-foreground) !important; }
+.diff-host .cm-collapsedLines:hover::before { opacity: 0.25; }

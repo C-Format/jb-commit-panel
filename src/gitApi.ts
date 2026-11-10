@@ -1,0 +1,48 @@
+// Minimal typings for the built-in `vscode.git` extension API (only what this extension uses).
+// Full definition: https://github.com/microsoft/vscode/blob/main/extensions/git/src/api/git.d.ts
+import * as vscode from 'vscode';
+
+export interface Branch {
+  readonly name?: string;
+  readonly upstream?: { readonly remote: string; readonly name: string };
+}
+
+export interface Remote {
+  readonly name: string;
+}
+
+export interface RepositoryState {
+  readonly HEAD: Branch | undefined;
+  readonly remotes: Remote[];
+  readonly onDidChange: vscode.Event<void>;
+}
+
+export interface Repository {
+  readonly rootUri: vscode.Uri;
+  readonly state: RepositoryState;
+  push(remoteName?: string, branchName?: string, setUpstream?: boolean): Promise<void>;
+  status(): Promise<void>;
+}
+
+export interface GitAPI {
+  readonly git: { readonly path: string };
+  readonly repositories: Repository[];
+  readonly onDidOpenRepository: vscode.Event<Repository>;
+  readonly onDidCloseRepository: vscode.Event<Repository>;
+  getRepository(uri: vscode.Uri): Repository | null;
+}
+
+interface GitExtension {
+  getAPI(version: 1): GitAPI;
+}
+
+export async function getGitApi(): Promise<GitAPI | undefined> {
+  const ext = vscode.extensions.getExtension<GitExtension>('vscode.git');
+  if (!ext) return undefined;
+  try {
+    const exports = ext.isActive ? ext.exports : await ext.activate();
+    return exports.getAPI(1);
+  } catch {
+    return undefined; // git disabled (`git.enabled: false`) or not available
+  }
+}
