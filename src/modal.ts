@@ -1,6 +1,7 @@
 // Our webviews as windows above the whole VS Code: custom editors in VS Code's modal editor part
 // (the overlay Settings opens in), with a size of their own.
 import * as vscode from 'vscode';
+import type { FromWebview, ToWebview } from './shared/protocol';
 import { errorText } from './util';
 
 /** VS Code's MODAL_GROUP editor group id (src/vs/workbench/services/editor/common/editorService.ts). */
@@ -57,5 +58,125 @@ export class ModalSize {
     if (Math.abs(size.width - known.width) <= 4 && Math.abs(size.height - known.height) <= 4) return;
     if (size.width < MIN.width || size.height < MIN.height) return;
     await this.memento.update(this.key, size);
+  }
+}
+
+export interface ModalWindowOptions {
+  viewType: string;
+  /** The "file" the custom editor is opened for (no file provider needed). */
+  uri: vscode.Uri;
+  size: ModalSize;
+  webviewOptions(): vscode.WebviewOptions;
+  html(webview: vscode.Webview): string;
+  /** The webview has loaded (or the window is shown again): send it what it shows. */
+  onReady(): void;
+  /** Messages other than ready, cancel and dialogSize, which the window handles itself. */
+  onMessage(m: FromWebview): void | Promise<void>;
+  /** The window closed: Cancel, Esc, a click outside it, or close(). */
+  onClose(): void;
+}
+
+/**
+ * A dialog window above VS Code: a custom editor in the modal part (a tab with modal editors off,
+ * a webview panel without the internal command), one at a time of each kind.
+ */
+export class ModalWindow implements vscode.Disposable {
+  private panel?: vscode.WebviewPanel;
+  private ready = false;
+  private modal = false;
+  /** open() is waiting for VS Code to resolve the custom editor. */
+  private requested = false;
+  private title = '';
+
+  constructor(private readonly o: ModalWindowOptions) {}
+
+  readonly provider: vscode.CustomReadonlyEditorProvider = {
+    openCustomDocument: (uri) => ({ uri, dispose: () => {} }),
+    resolveCustomEditor: (_document, panel) => {
+      const requested = this.requested;
+      this.requested = false;
+      if (!requested) {
+        panel.dispose(); // restored by VS Code with nothing to show
+        return;
+      }
+      this.attach(panel, modalEditorsEnabled());
+    },
+  };
+
+  get isOpen(): boolean {
+    return !!this.panel;
+  }
+
+  async open(title: string): Promise<void> {
+    this.title = title;
+    if (this.panel) {
+      this.panel.title = title;
+      if (this.ready) this.o.onReady();
+      // reveal() would take a modal editor out of the modal part (and close it); opening it again shows it.
+      if (this.modal) await openModalEditor(this.o.uri, this.o.viewType);
+      else this.panel.reveal(undefined, false);
+      return;
+    }
+    this.requested = true;
+    if (await openModalEditor(this.o.uri, this.o.viewType, this.o.size.get())) return;
+    this.requested = false;
+    const panel = vscode.window.createWebviewPanel(
+      this.o.viewType,
+      title,
+      { viewColumn: vscode.ViewColumn.Active, preserveFocus: false },
+      { ...this.o.webviewOptions(), retainContextWhenHidden: true },
+    );
+    this.attach(panel, false);
+  }
+
+  post(m: ToWebview): void {
+    if (this.panel && this.ready) void this.panel.webview.postMessage(m);
+  }
+
+  close(): void {
+    this.panel?.dispose();
+  }
+
+  /** Closes the window when it is a modal one (another modal window is about to open). */
+  closeModal(): void {
+    if (this.modal) this.panel?.dispose();
+  }
+
+  dispose(): void {
+    this.panel?.dispose();
+  }
+
+  private attach(panel: vscode.WebviewPanel, modal: boolean): void {
+    if (this.panel && this.panel !== panel) this.panel.dispose();
+    this.panel = panel;
+    this.modal = modal;
+    this.ready = false;
+    panel.title = this.title;
+    panel.webview.options = this.o.webviewOptions();
+    const subscription = panel.webview.onDidReceiveMessage(async (m: FromWebview) => {
+      if (panel !== this.panel) return;
+      try {
+        if (m.type === 'ready') {
+          this.ready = true;
+          this.o.onReady();
+        } else if (m.type === 'cancel') {
+          panel.dispose();
+        } else if (m.type === 'dialogSize') {
+          if (this.modal) await this.o.size.remember(m.width, m.height);
+        } else {
+          await this.o.onMessage(m);
+        }
+      } catch (e) {
+        void vscode.window.showErrorMessage(errorText(e));
+      }
+    });
+    panel.onDidDispose(() => {
+      subscription.dispose();
+      if (this.panel !== panel) return;
+      this.panel = undefined;
+      this.ready = false;
+      this.o.onClose();
+    });
+    panel.webview.html = this.o.html(panel.webview);
   }
 }

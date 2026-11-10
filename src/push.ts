@@ -534,7 +534,7 @@ export class PushDialog implements vscode.Disposable {
         void vscode.window.showErrorMessage(`${rebase ? 'Rebase' : 'Merge'} failed: ${errorText(e)}`);
       } else if (rebase) {
         const answer = await vscode.window.showWarningMessage(
-          `Rebase stopped: conflicts in ${files}. Resolve them in Local Changes, continue the rebase (git rebase --continue) and push again.`,
+          `Rebase stopped: conflicts in ${files}. Resolve them in Local Changes, Continue in the bar above the changes, then push again.`,
           'Show Local Changes', 'Abort Rebase',
         );
         if (answer === 'Show Local Changes') await this.host.showLocalChanges();

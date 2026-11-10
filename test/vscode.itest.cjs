@@ -139,6 +139,59 @@ exports.run = async () => {
     } catch { /* none */ }
     check('A new branch is pushed and then tracks it', remoteRev('itest-new') === git('rev-parse', 'feat').trim() && upstream === 'origin/itest-new', [remoteRev('itest-new'), upstream]);
     check('Push tags: All pushes the tags', remoteRev('refs/tags/itest-tag') !== '', remoteRev('refs/tags/itest-tag'));
+
+    // History edits from the Log, on a branch of their own (main has merges a rebase would flatten).
+    const histBase = git('rev-parse', 'HEAD').trim();
+    git('checkout', '-q', '-b', 'hist');
+    const commitFile = (file, message) => {
+      fs.writeFileSync(path.join(ws, file), `${file}\n`);
+      git('add', file);
+      git('commit', '-q', '-m', message);
+      return git('rev-parse', 'HEAD').trim();
+    };
+    const h1 = commitFile('h1.txt', 'h1');
+    const h2 = commitFile('h2.txt', 'h2');
+    commitFile('h3.txt', 'h3');
+    const subjects = (n) => git('log', `-${n}`, '--format=%s').trim().split('\n');
+    const labels = () => vscode.window.tabGroups.all.flatMap((g) => g.tabs.map((t) => `${g.viewColumn}:${t.label}`));
+    const dialogTab = (name) => labels().find((t) => t.slice(t.indexOf(':') + 1).startsWith(name));
+
+    let pending = vscode.commands.executeCommand('jbCommitPanel.log.editMessage', { hash: h2 });
+    await sleep(2000);
+    const messageTab = dialogTab('Edit Commit Message');
+    check('Edit Commit Message… opens its dialog', messageTab && (!modal || !messageTab.startsWith('1:')), labels());
+    await vscode.commands.executeCommand('jbCommitPanel.messageDialog.ok', 'h2 reworded\n\nwith a body');
+    await pending;
+    check('…and an older commit gets the new message (a rebase)', subjects(3).join() === 'h3,h2 reworded,h1' && !dialogTab('Edit Commit Message'), [subjects(3), labels()]);
+
+    const [, h2b, h3b] = git('rev-list', '--reverse', `${h1}^..HEAD`).trim().split('\n');
+    pending = vscode.commands.executeCommand('jbCommitPanel.log.interactiveRebase', { hash: h1 });
+    await sleep(2000);
+    const rebaseTab = dialogTab('Interactive Rebase from');
+    check('Interactively Rebase from Here… opens its dialog', rebaseTab && (!modal || !rebaseTab.startsWith('1:')), labels());
+    await vscode.commands.executeCommand('jbCommitPanel.rebaseDialog.start', [
+      { hash: h1, action: 'pick', message: 'h1 and h2' }, { hash: h2b, action: 'squash' }, { hash: h3b, action: 'drop' },
+    ]);
+    await pending;
+    check('…and its rebase squashes with a new message and drops',
+      subjects(1)[0] === 'h1 and h2' && git('rev-parse', 'HEAD~1').trim() === histBase
+      && fs.existsSync(path.join(ws, 'h2.txt')) && !fs.existsSync(path.join(ws, 'h3.txt')), [subjects(2)]);
+
+    // Rebase Current Branch onto Selected stops on a conflict; Continue marks the resolved file and goes on.
+    git('checkout', '-q', '-b', 'hist-base', histBase);
+    fs.writeFileSync(path.join(ws, 'h1.txt'), 'theirs\n');
+    git('add', 'h1.txt');
+    git('commit', '-q', '-m', 'hist-base change');
+    git('checkout', '-q', 'hist');
+    // Not awaited: on the conflict it waits for the notification to be dismissed.
+    void vscode.commands.executeCommand('jbCommitPanel.branch.rebaseOnto', { ref: 'hist-base', branchKind: 'local', current: false });
+    await sleep(2500);
+    const conflicted = git('diff', '--name-only', '--diff-filter=U').trim();
+    check('Rebase onto a branch stops on the conflict', fs.existsSync(path.join(ws, '.git', 'rebase-merge')) && conflicted === 'h1.txt', conflicted);
+    fs.writeFileSync(path.join(ws, 'h1.txt'), 'resolved\n');
+    await vscode.commands.executeCommand('jbCommitPanel.continueOperation');
+    check('Continue finishes the rebase', !fs.existsSync(path.join(ws, '.git', 'rebase-merge'))
+      && git('rev-parse', 'HEAD~1').trim() === git('rev-parse', 'hist-base').trim() && subjects(1)[0] === 'h1 and h2', [subjects(3)]);
   } catch (e) {
     check('no exceptions', false, String(e?.stack ?? e));
   } finally {

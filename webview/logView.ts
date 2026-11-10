@@ -392,6 +392,11 @@ export class LogView {
         e.stopPropagation();
         this.showDiff();
         return;
+      } else if (e.key === 'F2') {
+        // JetBrains: Edit Commit Message.
+        e.preventDefault();
+        if (this.selected) post({ type: 'editMessage', hash: this.selected });
+        return;
       }
       if (next === -2 || !this.commits.length) return;
       e.preventDefault();

@@ -1,9 +1,10 @@
 import * as vscode from 'vscode';
 import { DiffWindow } from './diffWindow';
+import { MessageDialog, RebaseDialog } from './historyDialogs';
 import type { BranchTarget, CommitTarget } from './logActions';
 import { HEAD_SCHEME, LocalChangesView, type RowContext } from './panel';
 import { PushDialog } from './push';
-import type { PushTags, StashAction } from './shared/protocol';
+import type { PushTags, RebaseStep, StashAction } from './shared/protocol';
 
 /** A stash or a file of a stash in the Stash tab (from `data-vscode-context`). */
 interface StashContext {
@@ -35,10 +36,26 @@ export function activate(ctx: vscode.ExtensionContext): void {
       supportsMultipleEditorsPerDocument: false,
     }),
 
+    vscode.window.registerCustomEditorProvider(MessageDialog.viewType, view.messageDialog.window.provider, {
+      webviewOptions: { retainContextWhenHidden: true },
+      supportsMultipleEditorsPerDocument: false,
+    }),
+    vscode.window.registerCustomEditorProvider(RebaseDialog.viewType, view.rebaseDialog.window.provider, {
+      webviewOptions: { retainContextWhenHidden: true },
+      supportsMultipleEditorsPerDocument: false,
+    }),
+
     // Push… (⇧⌘K): the Push Commits dialog of the current branch.
     cmd('jbCommitPanel.push', () => view.pushDialog.show()),
-    // The Push button of the open dialog, without its webview (smoke test); not in package.json.
+    // OK / Start / Push of the open dialogs, without their webviews (smoke test); not in package.json.
     cmd('jbCommitPanel.pushDialog.push', (o?: { force?: boolean; tags?: PushTags }) => view.pushDialog.pushOpen(o)),
+    cmd('jbCommitPanel.messageDialog.ok', (message: string) => view.messageDialog.answer(message)),
+    cmd('jbCommitPanel.rebaseDialog.start', (steps: RebaseStep[]) => view.rebaseDialog.answer(steps)),
+
+    // A rebase, merge, cherry-pick or revert that stopped: the bar above Local Changes and the palette.
+    cmd('jbCommitPanel.continueOperation', () => view.actions.continueOperation()),
+    cmd('jbCommitPanel.skipCommit', () => view.actions.skipCommit()),
+    cmd('jbCommitPanel.abortOperation', () => view.actions.abortOperation()),
 
     // Context menu of a commit in the Log.
     cmd('jbCommitPanel.log.copyHash', (c: CommitTarget) => c?.hash && view.log.handle({ type: 'copy', text: c.hash })),
@@ -49,6 +66,9 @@ export function activate(ctx: vscode.ExtensionContext): void {
     cmd('jbCommitPanel.log.reset', (c: CommitTarget) => view.actions.reset(c)),
     cmd('jbCommitPanel.log.revert', (c: CommitTarget) => view.actions.revert(c)),
     cmd('jbCommitPanel.log.undoCommit', (c: CommitTarget) => view.actions.undoCommit(c)),
+    cmd('jbCommitPanel.log.editMessage', (c: CommitTarget) => view.actions.editMessage(c)),
+    cmd('jbCommitPanel.log.dropCommit', (c: CommitTarget) => view.actions.dropCommit(c)),
+    cmd('jbCommitPanel.log.interactiveRebase', (c: CommitTarget) => view.actions.interactiveRebase(c)),
     cmd('jbCommitPanel.log.newBranch', (c: CommitTarget) => c?.hash && view.actions.newBranch(c.hash, c.hash.slice(0, 8))),
     cmd('jbCommitPanel.log.newTag', (c: CommitTarget) => view.actions.newTag(c)),
     cmd('jbCommitPanel.log.goParent', (c: CommitTarget) => c?.hash && view.navigateLog(c.hash, 'parent')),
@@ -58,6 +78,8 @@ export function activate(ctx: vscode.ExtensionContext): void {
     cmd('jbCommitPanel.branch.checkout', (b: BranchTarget) => view.actions.checkout(b)),
     cmd('jbCommitPanel.branch.newBranch', (b: BranchTarget) => b?.ref && view.actions.newBranch(b.ref)),
     cmd('jbCommitPanel.branch.merge', (b: BranchTarget) => view.actions.merge(b)),
+    cmd('jbCommitPanel.branch.rebaseOnto', (b: BranchTarget) => view.actions.rebaseOnto(b)),
+    cmd('jbCommitPanel.branch.checkoutRebase', (b: BranchTarget) => view.actions.checkoutAndRebase(b)),
     cmd('jbCommitPanel.branch.update', (b: BranchTarget) => view.actions.update(b)),
     cmd('jbCommitPanel.branch.push', (b: BranchTarget) => b?.branchKind !== 'remote'
       && view.pushDialog.show(b?.branchKind === 'head' || !b?.ref ? undefined : b.ref)),

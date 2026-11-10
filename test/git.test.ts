@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { Git, type LogQuery, parseStatus } from '../src/git';
+import { filesWithConflictMarkers, Git, type LogQuery, parseStatus, rebaseTodo } from '../src/git';
 
 const git = new Git('git');
 const sh = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' });
@@ -335,6 +335,126 @@ async function main() {
     } finally {
       fs.rmSync(remoteDir, { recursive: true, force: true });
       fs.rmSync(cloneDir, { recursive: true, force: true });
+    }
+
+    // History edits: the range from a commit, the rebase todo, interactive rebase without an editor,
+    // rewording HEAD, and rebases / merges / cherry-picks that stop on conflicts.
+    const hist = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'jbcp-hist-')));
+    try {
+      const h = (...args: string[]) => sh(hist, ...args);
+      h('init', '-q', '-b', 'main');
+      h('config', 'user.email', 'test@example.com');
+      h('config', 'user.name', 'Test');
+      h('config', 'commit.gpgsign', 'false');
+      const commit = (file: string, text: string, message: string) => {
+        write(hist, file, text);
+        h('add', file);
+        h('commit', '-q', '-m', message);
+        return h('rev-parse', 'HEAD').trim();
+      };
+      const subjects = () => h('log', '--format=%s').trim().split('\n');
+      const histDir = await git.gitDir(hist);
+      const c1 = commit('a.txt', 'a1\n', 'one');
+      const c2 = commit('b.txt', 'b1\n', 'two');
+      const c3 = commit('c.txt', 'c1\n', 'three\n\nbody of three');
+      const c4 = commit('a.txt', 'a2\n', 'four');
+
+      let range = await git.historyFrom(hist, c2);
+      assert.ok(range);
+      assert.equal(range.base, c1);
+      assert.deepEqual(range.commits.map((c) => c.hash), [c2, c3, c4], 'oldest first');
+      assert.equal(range.messages[c3], 'three\n\nbody of three');
+      assert.deepEqual(range.pushed, []);
+      assert.equal(range.hasMerges, false);
+      assert.equal((await git.historyFrom(hist, c1))?.base, null, 'from the first commit');
+      h('branch', 'elsewhere', c1);
+      h('checkout', '-q', 'elsewhere');
+      commit('x.txt', 'x\n', 'not on main');
+      const notOnMain = h('rev-parse', 'HEAD').trim();
+      h('checkout', '-q', 'main');
+      assert.equal(await git.historyFrom(hist, notOnMain), null, 'not in the history of HEAD');
+
+      const saved: string[] = [];
+      assert.deepEqual(rebaseTodo([
+        { hash: 'A', action: 'pick' }, { hash: 'B', action: 'reword', message: 'B2' }, { hash: 'C', action: 'squash' },
+        { hash: 'D', action: 'drop' }, { hash: 'E', action: 'fixup' }, { hash: 'F', action: 'pick' },
+      ], (m) => {
+        saved.push(m);
+        return `/tmp/it's ${saved.length}`;
+      }), ['pick A', 'pick B', 'fixup C', 'drop D', 'fixup E', `exec git commit --amend --only --allow-empty -F '/tmp/it'\\''s 1'`, 'pick F']);
+      assert.deepEqual(saved, ['B2']);
+      assert.throws(() => rebaseTodo([{ hash: 'A', action: 'squash' }], () => ''), /nothing before it/);
+
+      // Reword an older commit; local changes survive (autostash).
+      write(hist, 'b.txt', 'local change\n');
+      await git.rewriteHistory(hist, histDir, c1, [
+        { hash: c2, action: 'reword', message: 'two (reworded)\n\nwith a body' }, { hash: c3, action: 'pick' }, { hash: c4, action: 'pick' },
+      ]);
+      assert.deepEqual(subjects(), ['four', 'three', 'two (reworded)', 'one']);
+      assert.equal(h('log', '-1', '--format=%B', 'HEAD~2').trim(), 'two (reworded)\n\nwith a body');
+      assert.equal(fs.readFileSync(path.join(hist, 'b.txt'), 'utf8'), 'local change\n');
+      assert.equal(await git.operationState(hist, histDir), null);
+      h('checkout', '-q', '--', 'b.txt');
+
+      // Reorder, squash with a new message, drop.
+      range = (await git.historyFrom(hist, h('rev-parse', 'HEAD~2').trim()))!;
+      const [t2, t3, t4] = range.commits.map((c) => c.hash);
+      await git.rewriteHistory(hist, histDir, range.base, [
+        { hash: t3, action: 'pick', message: 'three and two' }, { hash: t2, action: 'squash' }, { hash: t4, action: 'drop' },
+      ]);
+      assert.deepEqual(subjects(), ['three and two', 'one']);
+      assert.equal(fs.readFileSync(path.join(hist, 'a.txt'), 'utf8'), 'a1\n', 'four is dropped');
+      assert.ok(fs.existsSync(path.join(hist, 'b.txt')) && fs.existsSync(path.join(hist, 'c.txt')), 'the squashed changes stay');
+
+      // Reword HEAD: what is staged stays staged.
+      write(hist, 'staged.txt', 's\n');
+      h('add', 'staged.txt');
+      await git.rewordHead(hist, 'three + two');
+      assert.equal(subjects()[0], 'three + two');
+      assert.match(h('status', '--porcelain'), /^A {2}staged\.txt$/m);
+      h('reset', '-q');
+      fs.unlinkSync(path.join(hist, 'staged.txt'));
+
+      // A rebase that stops on a conflict: its state, then Continue after resolving.
+      h('checkout', '-q', '-b', 'side', 'HEAD~1');
+      commit('a.txt', 'side\n', 'side change');
+      h('checkout', '-q', 'main');
+      commit('a.txt', 'main\n', 'main change');
+      await assert.rejects(git.rebase(hist, 'side'));
+      let op = await git.operationState(hist, histDir);
+      assert.deepEqual([op?.kind, op?.branch, op?.target, op?.step, op?.total], ['rebase', 'main', 'side', 2, 2]);
+      assert.deepEqual(await git.conflicts(hist), ['a.txt']);
+      assert.deepEqual(await filesWithConflictMarkers(hist, ['a.txt']), ['a.txt']);
+      write(hist, 'a.txt', 'resolved\n');
+      assert.deepEqual(await filesWithConflictMarkers(hist, ['a.txt']), []);
+      await git.add(hist, ['a.txt']);
+      await git.continueOperation(hist, 'rebase');
+      assert.equal(await git.operationState(hist, histDir), null);
+      assert.deepEqual(subjects(), ['main change', 'three + two', 'side change', 'one']);
+
+      // Merge and cherry-pick conflicts: their state, then Abort.
+      h('checkout', '-q', '-b', 'other', 'HEAD~2');
+      const otherHash = commit('a.txt', 'other\n', 'other change');
+      h('checkout', '-q', 'main');
+      await assert.rejects(git.merge(hist, 'other'));
+      op = await git.operationState(hist, histDir);
+      assert.deepEqual([op?.kind, op?.branch, op?.target], ['merge', 'main', 'other']);
+      await git.abortOperation(hist, 'merge');
+      assert.equal(await git.operationState(hist, histDir), null);
+      await assert.rejects(git.cherryPick(hist, otherHash));
+      op = await git.operationState(hist, histDir);
+      assert.deepEqual([op?.kind, op?.target, op?.subject], ['cherry-pick', otherHash.slice(0, 8), 'other change']);
+      await git.abortOperation(hist, 'cherry-pick');
+      assert.equal(await git.operationState(hist, histDir), null);
+
+      // Skip: a rebase of "other" onto main stops on its only commit; skipping it finishes the rebase.
+      await assert.rejects(git.rebase(hist, 'main', 'other'));
+      assert.equal((await git.operationState(hist, histDir))?.branch, 'other');
+      await git.skipRebaseCommit(hist);
+      assert.equal(await git.operationState(hist, histDir), null);
+      assert.equal(h('rev-parse', 'other').trim(), h('rev-parse', 'main').trim());
+    } finally {
+      fs.rmSync(hist, { recursive: true, force: true });
     }
 
     // Parser edge cases.

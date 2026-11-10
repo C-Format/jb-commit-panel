@@ -49,11 +49,17 @@ Prefer the commit form inside the panel? Turn on **Use non-modal commit interfac
 - On the right, the changed files and details of the selected commit: message, hash, author, date and the branches that contain it.
 - Double-click a file or a commit to open the commit's diff window: its files on the left, the diff on the right.
 
-**Branch actions** (right-click a branch): Checkout, New Branch from Selected…, Merge into Current Branch, Update, Push…, Rename…, Delete. The toolbar next to the branches has New Branch, Update, Delete and Fetch.
+**Branch actions** (right-click a branch): Checkout, New Branch from Selected…, Checkout and Rebase onto Current Branch, Rebase Current Branch onto Selected, Merge into Current Branch, Update, Push…, Rename…, Delete. The toolbar next to the branches has New Branch, Update, Delete and Fetch.
 
-**Commit actions** (right-click a commit): Copy Revision Number, Create Patch…, Show Diff, Cherry-Pick, Checkout Revision, Reset Current Branch to Here…, Revert Commit, Undo Commit…, New Branch…, New Tag…, Go to Child Commit, Go to Parent Commit.
+**Commit actions** (right-click a commit): Copy Revision Number, Create Patch…, Show Diff, Cherry-Pick, Checkout Revision, Reset Current Branch to Here…, Revert Commit, Undo Commit…, Edit Commit Message… (F2), Drop Commit…, Interactively Rebase from Here…, New Branch…, New Tag…, Go to Child Commit, Go to Parent Commit.
 
-Anything that rewrites history or deletes data asks first. The log refreshes by itself when branches, tags or HEAD move.
+**Interactively Rebase from Here…** opens a dialog with the commits from the selected one up to the latest, newest first like the log. Mark each one Pick, Reword, Squash, Fixup or Drop (P, R, S, F, D), and move them with ⌥↑ and ⌥↓. Squash and fixup go into the kept commit below them; with several commits selected, into the oldest of them. The message of a reworded or squashed commit is edited below the list. Start Rebasing runs it.
+
+Anything that rewrites history or deletes data asks first. Editing commits that are already pushed warns that the branch will need a force push. The log refreshes by itself when branches, tags or HEAD move.
+
+## Rebase, merge and cherry-pick that stop
+
+When a rebase, merge, cherry-pick or revert stops on conflicts, a bar above Local Changes says so ("Rebasing feature onto main (2/5)") and what to do next. Resolve the conflicts, then press **Continue** (the resolved files are marked resolved for you), or **Skip** the commit (rebase), or **Abort**. A merge is finished by committing. The bar also appears when the operation was started outside VS Code, and the same actions are in the command palette.
 
 ## Keyboard
 
@@ -82,13 +88,18 @@ On Windows and Linux use Ctrl instead of ⌘ and Alt instead of ⌥.
 | Log | ↑ ↓ PgUp PgDn | Select a commit |
 | Log | Enter, ⌘D, double-click | The commit's diff window |
 | Log | ⌘C | Copy the commit hash |
+| Log | F2 | Edit Commit Message… |
 | Branches | Enter, double-click | Show only this branch |
 | Branches | Delete | Delete the branch |
 | Diff window | Esc | Close |
+| Edit Commit Message | ⌘Enter, Esc | OK, Cancel |
+| Interactive Rebase | P, R, S, F, D (Delete) | Pick, Reword, Squash, Fixup, Drop |
+| Interactive Rebase | ⌥↑ ⌥↓ | Move the selected commits |
+| Interactive Rebase | ⌘Enter, Esc | Start Rebasing, Cancel |
 
 ## Requirements
 
-VS Code 1.90 or newer and git. The commit and push dialogs and the diff window open above the window in VS Code versions with modal editors (the `workbench.editor.useModal` setting); otherwise they open as editor tabs. Push, fetch and pull go through VS Code's built-in Git extension, so they sign in the way VS Code does.
+VS Code 1.90 or newer and git. The dialogs and the diff window open above the window in VS Code versions with modal editors (the `workbench.editor.useModal` setting); otherwise they open as editor tabs. Push, fetch and pull go through VS Code's built-in Git extension, so they sign in the way VS Code does.
 
 ## License
 

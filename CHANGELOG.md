@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.9.0
+
+- Log, commits: **Edit Commit Message…** (F2), **Drop Commit…** and **Interactively Rebase from Here…** with a dialog to pick, reword, squash, fixup, drop and reorder the commits.
+- Log, branches: **Rebase Current Branch onto Selected** and **Checkout and Rebase onto Current Branch**.
+- A rebase, merge, cherry-pick or revert that stops on conflicts gets a bar above Local Changes with **Continue**, **Skip** and **Abort** (also in the command palette).
+
 ## 0.8.0
 
 - **Push Commits** dialog (⇧⌘K / Ctrl+Shift+K outside the text editor): the commits to push and their files with a diff preview, the remote and the target branch can be changed, Push tags (All or Current Branch), Push and Force Push (`--force-with-lease`).

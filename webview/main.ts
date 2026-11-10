@@ -1,14 +1,19 @@
 // Webview entry. The same bundle runs the Git panel (Local Changes, Stash and Log), the Commit Changes
-// dialog, the diff window of a commit and the Push Commits dialog; <body data-view> tells them apart.
+// dialog, the diff window of a commit, the Push Commits dialog and the Log's Edit Commit Message and
+// Interactive Rebase dialogs; <body data-view> tells them apart.
 import '@vscode/codicons/dist/codicon.css';
 import './style.css';
 import { startDialog } from './commitView';
 import { startDiffWindow } from './diffView';
+import { startMessageDialog } from './messageView';
 import { startPanel } from './panelView';
 import { startPushDialog } from './pushView';
+import { startRebaseDialog } from './rebaseView';
 
 const view = document.body.dataset.view;
 if (view === 'dialog') startDialog();
 else if (view === 'diff') startDiffWindow();
 else if (view === 'push') startPushDialog();
+else if (view === 'message') startMessageDialog();
+else if (view === 'rebase') startRebaseDialog();
 else startPanel();

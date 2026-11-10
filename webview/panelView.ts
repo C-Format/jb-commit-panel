@@ -87,6 +87,12 @@ export function startPanel(): void {
     </div>
     <div class="changes">
       <div class="repo-bar" id="repoBar" hidden><span class="codicon codicon-repo"></span><select id="repo"></select></div>
+      <div class="op-bar" id="opBar" hidden>
+        <span class="codicon codicon-warning op-icon"></span><span class="op-text" id="opText"></span>
+        <button class="btn primary" data-op="continue" title="Continue (resolved conflicts are marked resolved)">Continue</button>
+        <button class="btn secondary" data-op="skip" title="Skip Commit: leave out the commit the rebase stopped at">Skip</button>
+        <button class="btn secondary" data-op="abort" title="Abort: back to where it was before">Abort</button>
+      </div>
       <div class="tree" id="tree" tabindex="0" role="tree" data-vscode-context='{"webviewSection":"tree","preventDefaultContextMenuItems":true}'></div>
       <div class="commit" id="commitForm"${nonModal ? '' : ' hidden'}>
         <div class="commit-options">
@@ -266,6 +272,11 @@ export function startPanel(): void {
   $('tbExpand').addEventListener('click', () => tree.expandAll());
   $('tbCollapse').addEventListener('click', () => tree.collapseAll());
 
+  $('opBar').addEventListener('click', (e) => {
+    const action = (e.target as HTMLElement).closest<HTMLElement>('[data-op]')?.dataset.op;
+    if (action === 'continue' || action === 'skip' || action === 'abort') post({ type: 'operation', action });
+  });
+
   $<HTMLSelectElement>('repo').addEventListener('change', (e) => {
     post({ type: 'selectRepo', root: (e.target as HTMLSelectElement).value });
   });
@@ -333,6 +344,28 @@ export function startPanel(): void {
 
   // ---------------------------------------------------------------- messages
 
+  /** The bar of a rebase, merge, cherry-pick or revert that stopped and waits to be finished. */
+  function renderOperation(m: StateMessage): void {
+    const op = m.operation;
+    $('opBar').hidden = !op;
+    if (!op) return;
+    const conflicts = m.files.some((f) => f.kind === 'conflict');
+    const what = op.kind === 'rebase'
+      ? `Rebasing ${op.branch ?? 'HEAD'} onto ${op.target ?? '…'}${op.step && op.total ? ` (${op.step}/${op.total})` : ''}`
+      : op.kind === 'merge'
+        ? `Merging ${op.target ?? '…'} into ${op.branch ?? 'HEAD'}`
+        : `${op.kind === 'cherry-pick' ? 'Cherry-picking' : 'Reverting'} ${op.target ?? ''}${op.subject ? ` ${op.subject}` : ''}`;
+    const hint = op.kind === 'merge'
+      ? conflicts ? 'resolve the conflicts and commit' : 'commit to finish it'
+      : conflicts ? 'resolve the conflicts, then Continue' : 'Continue when ready';
+    $('opText').innerHTML = `<span class="op-what">${esc(what)}</span><span class="op-hint">${esc(hint)}</span>`;
+    $('opText').title = `${what}: ${hint}`;
+    for (const b of $('opBar').querySelectorAll<HTMLButtonElement>('[data-op]')) {
+      const action = b.dataset.op;
+      b.hidden = action === 'skip' ? op.kind !== 'rebase' : action === 'continue' ? op.kind === 'merge' : false;
+    }
+  }
+
   function onState(m: StateMessage): void {
     state = m;
     $('iconCss').textContent = m.iconCss;
@@ -347,6 +380,7 @@ export function startPanel(): void {
     }
 
     $('repoBar').hidden = m.repos.length < 2;
+    renderOperation(m);
     $<HTMLSelectElement>('repo').innerHTML = m.repos
       .map((r) => `<option value="${attr(r.root)}"${r.root === m.root ? ' selected' : ''}>${esc(r.name)}</option>`).join('');
     $('branch').innerHTML = m.root

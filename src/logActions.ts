@@ -6,9 +6,9 @@
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
-import type { Git } from './git';
+import { filesWithConflictMarkers, type Git, type HistoryRange, type OperationState, type RebaseStep } from './git';
 import type { Repository } from './gitApi';
-import { errorText } from './util';
+import { errorText, firstLine } from './util';
 
 export type BranchKind = 'head' | 'local' | 'remote';
 
@@ -36,7 +36,15 @@ export interface ActionsHost {
   setDraftMessage(message: string): Promise<void>;
   /** Shows the Local Changes tab (conflicts to resolve). */
   showLocalChanges(): Promise<void>;
+  /** The Edit Commit Message dialog: the new message, or undefined when cancelled. */
+  editMessage(hint: string, message: string): Promise<string | undefined>;
+  /** The Interactive Rebase dialog: the todo (oldest first), or undefined when cancelled. */
+  chooseRebase(title: string, range: HistoryRange, from: string): Promise<RebaseStep[] | undefined>;
 }
+
+const OPERATION_NAMES: Record<OperationState['kind'], string> = {
+  rebase: 'rebase', merge: 'merge', 'cherry-pick': 'cherry-pick', revert: 'revert',
+};
 
 const RESET_MODES = [
   { mode: 'soft', label: 'Soft', detail: "Files won't change, differences will be staged for commit." },
@@ -142,6 +150,26 @@ export class LogActions {
       if (repo) await repo.fetch(remote, `${remoteBranch}:${branch}`);
       else await g.run(r, ['fetch', remote, `${remoteBranch}:${branch}`]);
     }, `Updated ${branch}`);
+  }
+
+  /** Rebase Current Branch onto Selected (JetBrains: Rebase 'current' onto 'selected'). */
+  async rebaseOnto(t: BranchTarget): Promise<void> {
+    const ref = t.ref;
+    if (!ref || t.current || t.branchKind === 'head') return;
+    await this.run(`Rebasing onto ${ref}…`, (root, git) => git.rebase(root, ref), `Rebased onto ${ref}`);
+  }
+
+  /** Checkout and Rebase onto Current: the selected branch is checked out and rebased onto the current one. */
+  async checkoutAndRebase(t: BranchTarget): Promise<void> {
+    const ref = t.ref;
+    const root = this.host.root();
+    if (!ref || !root || t.current || t.branchKind !== 'local') return;
+    const current = (await this.host.git().refs(root)).head.branch;
+    if (!current) {
+      void vscode.window.showInformationMessage('HEAD is detached: there is no current branch to rebase onto.');
+      return;
+    }
+    await this.run(`Rebasing ${ref} onto ${current}…`, (r, g) => g.rebase(r, current, ref), `Checked out ${ref} and rebased it onto ${current}`);
   }
 
   async rename(t: BranchTarget): Promise<void> {
@@ -327,14 +355,179 @@ export class LogActions {
     }
   }
 
+  // ------------------------------------------------------------ history edits
+
+  /** Edit Commit Message… (F2): the last commit is amended, an older one reworded by a rebase. */
+  async editMessage(c: CommitTarget): Promise<void> {
+    const prepared = await this.prepareEdit(c, 'edit its message');
+    if (!prepared) return;
+    const { hash, range, gitDir, isHead } = prepared;
+    // The last commit may be a merge: then the range has the merged commits too, the commit isn't first.
+    const commit = range.commits.find((x) => x.hash === hash) ?? range.commits[0];
+    const old = range.messages[hash] ?? commit.subject;
+    if (range.pushed.includes(hash) && !(await confirmRewrite(1, 'Editing the message'))) return;
+    const message = await this.host.editMessage(`${hash.slice(0, 8)}  ${commit.subject}`, old);
+    if (message === undefined || !message.trim() || message.trim() === old.trim()) return;
+    await this.run('Editing the commit message…', (root, git) => isHead
+      ? git.rewordHead(root, message)
+      : git.rewriteHistory(root, gitDir, range.base, range.commits.map((x) => ({ hash: x.hash, action: 'pick', message: x.hash === hash ? message : undefined }))),
+    'Commit message changed');
+  }
+
+  /** Drop Commit: the commit and its changes leave the branch; the commits after it are rebased. */
+  async dropCommit(c: CommitTarget): Promise<void> {
+    const prepared = await this.prepareEdit(c, 'drop it');
+    if (!prepared) return;
+    const { hash, range, gitDir } = prepared;
+    const after = range.commits.length - 1;
+    const answer = await vscode.window.showWarningMessage(
+      `Drop commit ${hash.slice(0, 8)}?`,
+      {
+        modal: true,
+        detail: `"${range.commits[0].subject}" and its changes leave the branch history.`
+          + (after ? ` The ${after} commit${after === 1 ? '' : 's'} after it ${after === 1 ? 'is' : 'are'} rebased.` : '')
+          + (range.pushed.includes(hash) ? ' It has already been pushed: the branch will need a force push.' : ''),
+      },
+      'Drop',
+    );
+    if (answer !== 'Drop') return;
+    await this.run('Dropping the commit…', (root, git) => git.rewriteHistory(root, gitDir, range.base,
+      range.commits.map((x) => ({ hash: x.hash, action: x.hash === hash ? 'drop' : 'pick' }))), `Dropped ${hash.slice(0, 8)}`);
+  }
+
+  /** Interactively Rebase from Here…: the dialog, then the rebase it asks for. */
+  async interactiveRebase(c: CommitTarget): Promise<void> {
+    const prepared = await this.prepareEdit(c, 'rebase from it', true);
+    if (!prepared) return;
+    const { hash, range, gitDir } = prepared;
+    const steps = await this.host.chooseRebase(`Interactive Rebase from ${hash.slice(0, 8)}`, range, hash);
+    if (!steps) return;
+    const known = range.commits.map((x) => x.hash);
+    if (steps.length !== known.length || !known.every((h) => steps.some((s) => s.hash === h))) {
+      void vscode.window.showErrorMessage('The commits to rebase changed: open Interactive Rebase again.');
+      return;
+    }
+    if (steps.every((s, i) => s.action === 'pick' && s.message === undefined && s.hash === known[i])) return; // nothing to do
+    await this.run('Rebasing…', (root, git) => git.rewriteHistory(root, gitDir, range.base, steps), 'Interactive rebase finished');
+  }
+
+  /**
+   * What a history edit from a commit needs, or undefined after telling why it can't be done: no
+   * operation in progress, the commit in the current branch, and no merges to flatten (a new message
+   * for the last commit is an amend, so merges don't matter there).
+   */
+  private async prepareEdit(c: CommitTarget, what: string, wholeRange = false): Promise<
+    { hash: string; range: HistoryRange; gitDir: string; isHead: boolean } | undefined
+  > {
+    const hash = c.hash;
+    const root = this.host.root();
+    if (!hash || !root) return undefined;
+    const git = this.host.git();
+    const gitDir = await git.gitDir(root);
+    const op = await git.operationState(root, gitDir);
+    if (op) {
+      void vscode.window.showInformationMessage(`Finish or abort the ${OPERATION_NAMES[op.kind]} first: see the bar above Local Changes.`);
+      return undefined;
+    }
+    const range = await git.historyFrom(root, hash);
+    if (!range) {
+      void vscode.window.showInformationMessage(`${hash.slice(0, 8)} is not in the current branch: check out its branch to ${what}.`);
+      return undefined;
+    }
+    const isHead = (await git.text(root, ['rev-parse', 'HEAD'])).trim() === hash;
+    if (range.hasMerges && (wholeRange || !isHead)) {
+      void vscode.window.showInformationMessage(`Can't ${what}: there are merge commits from it up to HEAD, and a rebase would flatten them.`);
+      return undefined;
+    }
+    return { hash, range, gitDir, isHead };
+  }
+
+  // ------------------------------------------------------------ stopped operations
+
+  /** Continue a stopped rebase, cherry-pick or revert: resolved conflicts are marked resolved (git add) first. */
+  async continueOperation(): Promise<void> {
+    const found = await this.operation('continue');
+    if (!found) return;
+    const { root, op } = found;
+    if (op.kind === 'merge') {
+      void vscode.window.showInformationMessage('A merge is finished by a commit: resolve the conflicts and commit.');
+      return;
+    }
+    const git = this.host.git();
+    const conflicts = await git.conflicts(root);
+    if (conflicts.length) {
+      const marked = await filesWithConflictMarkers(root, conflicts);
+      if (marked.length) {
+        const answer = await vscode.window.showWarningMessage(
+          `${marked.length === 1 ? marked[0] : `${marked.length} files`} still contain${marked.length === 1 ? 's' : ''} conflict markers.`,
+          { modal: true, detail: marked.slice(0, 15).join('\n') },
+          'Continue Anyway',
+        );
+        if (answer !== 'Continue Anyway') return;
+      }
+      await git.add(root, conflicts);
+    }
+    const kind = op.kind;
+    await this.run(`Continuing the ${OPERATION_NAMES[kind]}…`, (r, g) => g.continueOperation(r, kind), `Continued the ${OPERATION_NAMES[kind]}`);
+  }
+
+  /** Skip Commit: the rebase leaves out the commit it stopped at. */
+  async skipCommit(): Promise<void> {
+    const found = await this.operation('skip a commit of');
+    if (!found) return;
+    if (found.op.kind !== 'rebase') {
+      void vscode.window.showInformationMessage('Only a rebase can skip a commit.');
+      return;
+    }
+    await this.run('Skipping the commit…', (r, g) => g.skipRebaseCommit(r), 'Skipped the commit');
+  }
+
+  async abortOperation(): Promise<void> {
+    const found = await this.operation('abort');
+    if (!found) return;
+    const kind = found.op.kind;
+    const name = OPERATION_NAMES[kind];
+    const answer = await vscode.window.showWarningMessage(
+      `Abort the ${name}?`,
+      { modal: true, detail: kind === 'rebase' ? 'The branch goes back to where it was before the rebase.' : `Everything goes back to where it was before the ${name}.` },
+      `Abort ${name[0].toUpperCase()}${name.slice(1)}`,
+    );
+    if (!answer) return;
+    await this.run(`Aborting the ${name}…`, (r, g) => g.abortOperation(r, kind), `Aborted the ${name}`);
+  }
+
+  private async operation(what: string): Promise<{ root: string; op: OperationState } | undefined> {
+    const root = this.host.root();
+    if (!root) return undefined;
+    const git = this.host.git();
+    const op = await git.operationState(root, await git.gitDir(root));
+    if (!op) {
+      void vscode.window.showInformationMessage(`There is no rebase, merge, cherry-pick or revert to ${what}.`);
+      await this.host.refresh();
+      return undefined;
+    }
+    return { root, op };
+  }
+
   private run(title: string, fn: (root: string, git: Git) => Promise<void>, done: string): Promise<boolean> {
     return runGitAction(this.host, title, fn, done);
   }
 }
 
+/** Rewriting pushed commits needs a force push later: ask first. */
+async function confirmRewrite(pushed: number, doing: string): Promise<boolean> {
+  const answer = await vscode.window.showWarningMessage(
+    pushed === 1 ? 'This commit has already been pushed.' : `${pushed} of these commits have already been pushed.`,
+    { modal: true, detail: `${doing} rewrites history others may already have: the branch will need a force push.` },
+    'Continue',
+  );
+  return answer === 'Continue';
+}
+
 /**
- * Runs a git operation with progress in the status bar. Conflicts point to Local Changes, other
- * errors show git's text; the changes list refreshes either way.
+ * Runs a git operation with progress in the status bar. Conflicts point to Local Changes and say how
+ * to finish (commit, or Continue in the bar there); other errors show git's text. The changes list
+ * refreshes either way.
  */
 export async function runGitAction(
   host: Pick<ActionsHost, 'git' | 'root' | 'refresh' | 'showLocalChanges'>,
@@ -345,21 +538,29 @@ export async function runGitAction(
   const root = host.root();
   if (!root) return false;
   const git = host.git();
+  const what = title.replace(/…$/, '');
   try {
     await vscode.window.withProgress({ location: vscode.ProgressLocation.Window, title }, () => fn(root, git));
     vscode.window.setStatusBarMessage(`$(check) ${done}`, 4000);
     return true;
   } catch (e) {
     const conflicts = await git.conflicts(root).catch(() => []);
+    const op = await git.gitDir(root).then((d) => git.operationState(root, d)).catch(() => null);
+    let message: string | undefined;
     if (conflicts.length) {
-      const answer = await vscode.window.showWarningMessage(
-        `${title.replace(/…$/, '')} stopped: conflicts in ${conflicts.length} file${conflicts.length === 1 ? '' : 's'}. `
-          + 'Resolve them in Local Changes (Merge Conflicts) and commit.',
-        'Show Local Changes',
-      );
+      const files = `${conflicts.length} file${conflicts.length === 1 ? '' : 's'}`;
+      message = !op || op.kind === 'merge'
+        ? `${what} stopped: conflicts in ${files}. Resolve them in Local Changes (Merge Conflicts) and commit.`
+        : `${what} stopped: conflicts in ${files}. Resolve them in Local Changes, then Continue in the bar above the changes.`;
+    } else if (op?.kind === 'rebase') {
+      // Stopped without conflicts: a commit became empty, a message hook refused, …
+      message = `${what} stopped: ${firstLine(errorText(e))} Continue, skip the commit or abort in the bar above Local Changes.`;
+    }
+    if (message) {
+      const answer = await vscode.window.showWarningMessage(message, 'Show Local Changes');
       if (answer === 'Show Local Changes') await host.showLocalChanges();
     } else {
-      void vscode.window.showErrorMessage(`${title.replace(/…$/, '')} failed: ${errorText(e)}`);
+      void vscode.window.showErrorMessage(`${what} failed: ${errorText(e)}`);
     }
     return false;
   } finally {

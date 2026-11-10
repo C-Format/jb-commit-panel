@@ -2,7 +2,11 @@
 import { spawn } from 'node:child_process';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
-import type { CommitDetails, FileEntry, FileKind, GroupId, LogCommit, RefsInfo, StashEntry } from './shared/protocol';
+import type {
+  CommitDetails, FileEntry, FileKind, GroupId, LogCommit, OperationKind, OperationState, RebaseStep, RefsInfo, StashEntry,
+} from './shared/protocol';
+
+export type { OperationKind, OperationState, RebaseAction, RebaseStep } from './shared/protocol';
 
 export class GitError extends Error {
   constructor(message: string, readonly stderr: string, readonly exitCode: number | null) {
@@ -19,6 +23,22 @@ export interface RunOptions {
   input?: string;
   /** Kill the process and fail once stdout grows beyond this many bytes. */
   maxBytes?: number;
+  /** Extra environment variables. */
+  env?: Record<string, string>;
+}
+
+/** The commits a history edit touches: from a commit up to HEAD (see Git.historyFrom). */
+export interface HistoryRange {
+  /** Parent of the first commit; null when the first commit is the root. */
+  base: string | null;
+  /** Oldest first. */
+  commits: LogCommit[];
+  /** Full messages by hash. */
+  messages: Record<string, string>;
+  /** Hashes of the commits some remote-tracking branch already has. */
+  pushed: string[];
+  /** Merge commits in the range: an interactive rebase would flatten them, so it is refused. */
+  hasMerges: boolean;
 }
 
 export class Git {
@@ -28,7 +48,7 @@ export class Git {
     return new Promise((resolve, reject) => {
       const child = spawn(this.gitPath, args, {
         cwd,
-        env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+        env: { ...process.env, GIT_TERMINAL_PROMPT: '0', ...opts.env },
       });
       const out: Buffer[] = [];
       let outLen = 0;
@@ -336,13 +356,124 @@ export class Git {
     }
   }
 
-  async rebase(root: string, onto: string): Promise<void> {
+  /** Rebase the current branch (or `branch`, checked out first) onto `onto`. */
+  async rebase(root: string, onto: string, branch?: string): Promise<void> {
     // Local changes are stashed and put back afterwards, like the JetBrains update does.
-    await this.run(root, ['rebase', '--autostash', onto]);
+    await this.run(root, ['rebase', '--autostash', onto, ...(branch ? [branch] : [])], { env: NO_EDITOR });
   }
 
   async rebaseAbort(root: string): Promise<void> {
     await this.run(root, ['rebase', '--abort']);
+  }
+
+  // ------------------------------------------------------------ stopped operations and history edits
+
+  /** The rebase, merge, cherry-pick or revert in progress, if any. */
+  async operationState(root: string, gitDir: string): Promise<OperationState | null> {
+    const read = (p: string) => fs.readFile(path.join(gitDir, p), 'utf8').then((s) => s.trim(), () => null);
+    const exists = (p: string) => fs.access(path.join(gitDir, p)).then(() => true, () => false);
+    for (const dir of ['rebase-merge', 'rebase-apply']) {
+      if (!(await exists(dir))) continue;
+      if (await exists(`${dir}/applying`)) return null; // `git am`, not a rebase
+      const merge = dir === 'rebase-merge';
+      const [headName, onto, step, total] = await Promise.all([
+        read(`${dir}/head-name`), read(`${dir}/onto`), read(`${dir}/${merge ? 'msgnum' : 'next'}`), read(`${dir}/${merge ? 'end' : 'last'}`),
+      ]);
+      return {
+        kind: 'rebase',
+        branch: headName?.startsWith('refs/heads/') ? headName.slice('refs/heads/'.length) : undefined,
+        target: onto ? await this.nameOf(root, onto) : undefined,
+        step: Number(step) || undefined,
+        total: Number(total) || undefined,
+      };
+    }
+    const mergeHead = await read('MERGE_HEAD');
+    if (mergeHead) {
+      const message = (await read('MERGE_MSG')) ?? '';
+      const merged = /^Merge (?:remote-tracking )?(?:branch|branches|tag|commit) '([^']+)'/.exec(message)?.[1];
+      return { kind: 'merge', branch: (await this.head(root)).branch ?? undefined, target: merged ?? mergeHead.slice(0, 8) };
+    }
+    for (const [file, kind] of [['CHERRY_PICK_HEAD', 'cherry-pick'], ['REVERT_HEAD', 'revert']] as const) {
+      const hash = await read(file);
+      if (!hash) continue;
+      const subject = (await this.text(root, ['log', '-1', '--format=%s', hash, '--']).catch(() => '')).trim();
+      return { kind, target: hash.slice(0, 8), subject: subject || undefined };
+    }
+    return null;
+  }
+
+  /** A branch pointing at the commit, or its short hash. */
+  private async nameOf(root: string, hash: string): Promise<string> {
+    const out = await this.text(root, ['for-each-ref', '--points-at', hash, '--format=%(refname:short)', 'refs/heads', 'refs/remotes']).catch(() => '');
+    return out.split('\n').find((n) => n && !n.endsWith('/HEAD')) ?? hash.slice(0, 8);
+  }
+
+  /** Continue a stopped rebase, cherry-pick or revert (a merge is finished by a commit). */
+  async continueOperation(root: string, kind: Exclude<OperationKind, 'merge'>): Promise<void> {
+    // The commit keeps the message git prepared, as JetBrains does.
+    await this.run(root, [kind, '--continue'], { env: NO_EDITOR });
+  }
+
+  async skipRebaseCommit(root: string): Promise<void> {
+    await this.run(root, ['rebase', '--skip'], { env: NO_EDITOR });
+  }
+
+  async abortOperation(root: string, kind: OperationKind): Promise<void> {
+    await this.run(root, [kind, '--abort']);
+  }
+
+  /** A new message for the last commit; what is staged stays staged (`--only`). */
+  async rewordHead(root: string, message: string): Promise<void> {
+    await this.run(root, ['commit', '--amend', '--only', '--allow-empty', '-F', '-'], { input: message });
+  }
+
+  /**
+   * The commits a history edit from `from` touches: it and everything after it up to HEAD.
+   * Null when `from` isn't in the history of HEAD.
+   */
+  async historyFrom(root: string, from: string): Promise<HistoryRange | null> {
+    const ancestor = await this.run(root, ['merge-base', '--is-ancestor', from, 'HEAD']).then(() => true, () => false);
+    if (!ancestor) return null;
+    const parents = (await this.text(root, ['rev-list', '--parents', '-n', '1', from])).trim().split(' ').slice(1);
+    const base = parents[0] ?? null;
+    const range = base ? [`${base}..HEAD`] : ['HEAD'];
+    const commits = parseLog(await this.text(root, ['log', '--reverse', '--topo-order', '--no-color', `--format=${LOG_FORMAT}`, ...range, '--']));
+    const messages: Record<string, string> = {};
+    for (const rec of (await this.text(root, ['log', '--no-color', '--format=%x1e%H%x1f%B', ...range, '--'])).split('\x1e')) {
+      const sep = rec.indexOf('\x1f');
+      if (sep > 0) messages[rec.slice(0, sep)] = rec.slice(sep + 1).replace(/\s+$/, '');
+    }
+    const unpushed = new Set((await this.text(root, ['rev-list', ...range, '--not', '--remotes'])).split('\n').filter(Boolean));
+    return {
+      base,
+      commits,
+      messages,
+      pushed: commits.filter((c) => !unpushed.has(c.hash)).map((c) => c.hash),
+      hasMerges: commits.some((c) => c.parents.length > 1),
+    };
+  }
+
+  /**
+   * Interactive rebase from `base` (null: from the root) without an editor: git gets our todo list
+   * (GIT_SEQUENCE_EDITOR copies it in) and new messages come from `exec git commit --amend` lines.
+   * Local changes are stashed and put back (--autostash).
+   */
+  async rewriteHistory(root: string, gitDir: string, base: string | null, steps: RebaseStep[]): Promise<void> {
+    const dir = path.join(gitDir, 'jbcp-rebase');
+    await fs.rm(dir, { recursive: true, force: true });
+    await fs.mkdir(dir, { recursive: true });
+    const messages: Array<[string, string]> = [];
+    const todo = rebaseTodo(steps, (message) => {
+      const file = path.join(dir, `message-${messages.length + 1}.txt`);
+      messages.push([file, message]);
+      return file;
+    });
+    for (const [file, message] of messages) await fs.writeFile(file, message);
+    const todoFile = path.join(dir, 'git-rebase-todo');
+    await fs.writeFile(todoFile, `${todo.join('\n')}\n`);
+    await this.run(root, ['rebase', '-i', '--autostash', base ?? '--root'], {
+      env: { ...NO_EDITOR, GIT_SEQUENCE_EDITOR: `cp ${shellQuote(todoFile)}` },
+    });
   }
 
   // ------------------------------------------------------------ push
@@ -674,6 +805,58 @@ export function parseNameStatus(out: string): FileEntry[] {
 
 function escapeRegExp(s: string): string {
   return s.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&');
+}
+
+/** Git runs no editor: the message it prepared stays (`true` exits at once without touching the file). */
+const NO_EDITOR = { GIT_EDITOR: 'true' };
+
+/** For the shell git runs editors and `exec` lines with (sh, also in Git for Windows). */
+function shellQuote(file: string): string {
+  return `'${file.replace(/\\/g, '/').replace(/'/g, `'\\''`)}'`;
+}
+
+/**
+ * The todo list of an interactive rebase. Squash and fixup both become `fixup` (no editor); a new
+ * message of a commit with its squashes is set by an `exec git commit --amend` after the last of them.
+ * `messageFile` saves a message and returns the file it is in.
+ */
+export function rebaseTodo(steps: RebaseStep[], messageFile: (message: string) => string): string[] {
+  const lines: string[] = [];
+  let message: string | undefined;
+  let hasTarget = false;
+  const endGroup = () => {
+    if (message !== undefined) lines.push(`exec git commit --amend --only --allow-empty -F ${shellQuote(messageFile(message))}`);
+    message = undefined;
+  };
+  for (const s of steps) {
+    if (s.action === 'drop') {
+      lines.push(`drop ${s.hash}`);
+    } else if (s.action === 'squash' || s.action === 'fixup') {
+      if (!hasTarget) throw new Error('The first commit has nothing before it to squash into');
+      lines.push(`fixup ${s.hash}`);
+    } else {
+      endGroup();
+      lines.push(`pick ${s.hash}`);
+      hasTarget = true;
+      message = s.message;
+    }
+  }
+  endGroup();
+  return lines;
+}
+
+/** Files that still contain conflict markers ("<<<<<<< " … ">>>>>>> "). */
+export async function filesWithConflictMarkers(root: string, paths: string[]): Promise<string[]> {
+  const out: string[] = [];
+  for (const p of paths) {
+    try {
+      const text = await fs.readFile(path.join(root, p), 'utf8');
+      if (/^<{7}( |$)/m.test(text) && /^>{7}( |$)/m.test(text)) out.push(p);
+    } catch {
+      /* deleted on one side: nothing to check */
+    }
+  }
+  return out;
 }
 
 export function commitPathspecs(files: FileEntry[]): string[] {

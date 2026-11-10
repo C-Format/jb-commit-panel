@@ -5,8 +5,11 @@
 export type FileKind = 'modified' | 'added' | 'deleted' | 'renamed' | 'unversioned' | 'conflict';
 export type GroupId = 'conflicts' | 'changes' | 'unversioned';
 
-/** Which UI a webview hosts: the Git panel, the Commit Changes dialog, the diff window or Push Commits. */
-export type ViewKind = 'panel' | 'dialog' | 'diff' | 'push';
+/**
+ * Which UI a webview hosts: the Git panel, the Commit Changes dialog, the diff window, Push Commits,
+ * Edit Commit Message or Interactive Rebase.
+ */
+export type ViewKind = 'panel' | 'dialog' | 'diff' | 'push' | 'message' | 'rebase';
 
 export type DiffMode = 'split' | 'unified';
 
@@ -35,6 +38,8 @@ export interface StateMessage {
   branch: string | null;
   headShort: string | null;
   merging: boolean;
+  /** A rebase, merge, cherry-pick or revert waiting to be continued or aborted. */
+  operation: OperationState | null;
   files: FileEntry[];
   /** Unversioned files left out of the list because there were too many. */
   truncated: number;
@@ -171,6 +176,45 @@ export interface DiffWindowPrefs {
   listWidth?: number;
 }
 
+// ---------------------------------------------------------------- stopped operations, history edits
+
+/** A rebase, merge, cherry-pick or revert that stopped (conflicts, a failed step) and waits to be finished. */
+export type OperationKind = 'rebase' | 'merge' | 'cherry-pick' | 'revert';
+
+export interface OperationState {
+  kind: OperationKind;
+  /** Rebase: the branch being rebased; merge: the branch merged into. */
+  branch?: string;
+  /** Rebase: what it is rebased onto; merge: what is merged in; cherry-pick / revert: the commit (short). */
+  target?: string;
+  /** Cherry-pick / revert: the commit's subject. */
+  subject?: string;
+  /** Rebase: step `step` of `total`. */
+  step?: number;
+  total?: number;
+}
+
+/** What an interactive rebase does with a commit (git's todo commands). */
+export type RebaseAction = 'pick' | 'reword' | 'squash' | 'fixup' | 'drop';
+
+/**
+ * A line of an interactive rebase, oldest commit first. `message` on a pick / reword is the new
+ * message of that commit together with the squash / fixup lines that follow it.
+ */
+export interface RebaseStep {
+  hash: string;
+  action: RebaseAction;
+  message?: string;
+}
+
+/** A commit in the Interactive Rebase dialog. */
+export interface RebaseCommit extends LogCommit {
+  /** Full message. */
+  message: string;
+  /** Some remote-tracking branch already has it. */
+  pushed: boolean;
+}
+
 // ---------------------------------------------------------------- Push Commits dialog
 
 /** Push tags: none, all of them (`--tags`) or the annotated ones on the pushed commits (`--follow-tags`). */
@@ -273,7 +317,11 @@ export type ToWebview =
   | {
     type: 'pushFiles'; key: string; files: FileEntry[]; error?: string;
     folderIcon?: IconRef; folderOpenIcon?: IconRef; iconCss: string;
-  };
+  }
+  // Edit Commit Message dialog
+  | { type: 'messageInit'; hint: string; message: string }
+  // Interactive Rebase dialog: commits newest first (like the Log), `from` selected at first.
+  | { type: 'rebaseInit'; commits: RebaseCommit[]; from: string };
 
 export type FromWebview =
   | { type: 'ready' }
@@ -323,4 +371,12 @@ export type FromWebview =
   /** The target branch name was edited. */
   | { type: 'pushTarget'; target: string }
   | { type: 'pushRun'; force: boolean; tags: PushTags }
-  | { type: 'pushPrefs'; prefs: PushPrefs };
+  | { type: 'pushPrefs'; prefs: PushPrefs }
+  /** The bar of a stopped rebase / merge / cherry-pick / revert in Local Changes. */
+  | { type: 'operation'; action: 'continue' | 'skip' | 'abort' }
+  /** F2 on a commit in the Log. */
+  | { type: 'editMessage'; hash: string }
+  // Edit Commit Message dialog
+  | { type: 'messageOk'; message: string }
+  // Interactive Rebase dialog: the todo, oldest commit first.
+  | { type: 'rebaseStart'; steps: RebaseStep[] };

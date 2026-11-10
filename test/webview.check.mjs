@@ -556,6 +556,18 @@ try {
   check('log: logChanged reloads refs and commits', r.refs === 1 && r.loads === 1, r);
 
   r = await evaluate(`(async () => {
+    await wait(300);
+    const list = document.getElementById('lgList');
+    const row = document.querySelector('.commit-row[data-i="2"]');
+    row.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    list.focus();
+    key(list, { key: 'F2' });
+    await wait(30);
+    return { sent: sent('editMessage'), hash: JSON.parse(row.dataset.vscodeContext).hash };
+  })()`);
+  check('log: F2 edits the message of the selected commit', r.sent.length === 1 && r.sent[0].hash === r.hash, r);
+
+  r = await evaluate(`(async () => {
     const tree = document.getElementById('lgList');
     tree.focus();
     key(tree, { key: 'k', code: 'KeyK', metaKey: true });
@@ -778,6 +790,132 @@ try {
   check('push: Push ∨ → Force Push (Esc closes only the menu)', r.menu && r.menuClosedByEsc && r.runs[3] === 'force:none', r);
   check('push: F4 on a file jumps to its source', JSON.stringify(r.open) === '["backend/urls.py"]', r.open);
   check('push: Esc cancels', r.cancel === 1, r.cancel);
+
+  // ------------------------------------------------------------ a stopped rebase / merge in Local Changes
+  await open('rebasing', 1400, 420);
+  await evaluate(helpers);
+  r = await evaluate(`(async () => {
+    await wait(100);
+    const bar = document.getElementById('opBar');
+    const visible = (b) => !b.hidden;
+    const buttons = () => [...bar.querySelectorAll('[data-op]')].filter(visible).map((b) => b.dataset.op);
+    const rebase = { hidden: bar.hidden, what: bar.querySelector('.op-what').textContent, hint: bar.querySelector('.op-hint').textContent, buttons: buttons() };
+    bar.querySelector('[data-op="continue"]').click();
+    bar.querySelector('[data-op="skip"]').click();
+    bar.querySelector('[data-op="abort"]').click();
+    reply({ ...STATE, operation: { kind: 'merge', branch: 'master', target: 'feature/log' } });
+    await wait(30);
+    const merge = { what: bar.querySelector('.op-what').textContent, hint: bar.querySelector('.op-hint').textContent, buttons: buttons() };
+    reply({ ...STATE, files: STATE.files.filter((f) => f.kind !== 'conflict'), operation: { kind: 'cherry-pick', target: 'a1b2c3d4', subject: 'fix' } });
+    await wait(30);
+    const pick = { what: bar.querySelector('.op-what').textContent, hint: bar.querySelector('.op-hint').textContent, buttons: buttons() };
+    reply({ ...STATE, operation: null });
+    await wait(30);
+    return { rebase, merge, pick, sent: sent('operation').map((m) => m.action), hiddenAfter: bar.hidden };
+  })()`);
+  check('operation bar: a stopped rebase with its progress and what to do', !r.rebase.hidden && r.rebase.what === 'Rebasing feature/log onto master (2/5)'
+    && r.rebase.hint === 'resolve the conflicts, then Continue' && r.rebase.buttons.join() === 'continue,skip,abort', r.rebase);
+  check('operation bar: the buttons ask the extension', r.sent.join() === 'continue,skip,abort', r.sent);
+  check('operation bar: a merge is finished by a commit (only Abort)', r.merge.what === 'Merging feature/log into master'
+    && r.merge.hint === 'resolve the conflicts and commit' && r.merge.buttons.join() === 'abort', r.merge);
+  check('operation bar: cherry-pick without conflicts left: Continue, Abort', r.pick.what === 'Cherry-picking a1b2c3d4 fix'
+    && r.pick.hint === 'Continue when ready' && r.pick.buttons.join() === 'continue,abort', r.pick);
+  check('operation bar: gone when nothing is in progress', r.hiddenAfter, r.hiddenAfter);
+
+  // ------------------------------------------------------------ Edit Commit Message dialog
+  await open('message', 640, 420);
+  await evaluate(helpers);
+  r = await evaluate(`(async () => {
+    await wait(100);
+    const text = document.getElementById('mText');
+    const init = { hint: document.getElementById('mHint').textContent, focused: document.activeElement === text, value: text.value };
+    text.value = '  ';
+    document.getElementById('mOk').click();
+    const empty = { sent: sent('messageOk').length, status: document.getElementById('mStatus').textContent };
+    text.value = 'New subject\\n\\nNew body';
+    key(text, { key: 'Enter', metaKey: true });
+    key(text, { key: 'Escape' });
+    await wait(30);
+    return { init, empty, ok: sent('messageOk').map((m) => m.message), cancel: sent('cancel').length };
+  })()`);
+  check('message dialog: the commit and its message, ready to edit', r.init.hint.startsWith('b2000000') && r.init.focused && r.init.value.endsWith('Тело сообщения.'), r.init);
+  check('message dialog: an empty message is not accepted', r.empty.sent === 0 && r.empty.status === 'Specify commit message', r.empty);
+  check('message dialog: ⌘⏎ is OK, Esc is Cancel', r.ok.length === 1 && r.ok[0] === 'New subject\n\nNew body' && r.cancel === 1, r);
+
+  // ------------------------------------------------------------ Interactive Rebase dialog
+  await open('rebase', 900, 600);
+  await evaluate(helpers);
+  r = await evaluate(`(async () => {
+    await wait(100);
+    const list = document.getElementById('rbList');
+    const rows = () => [...list.querySelectorAll('.rb-row')];
+    const state = () => rows().map((e) => e.className.match(/act-(\\w+)/)[1] + ':' + e.dataset.hash.slice(0, 2));
+    const status = () => document.getElementById('rbStatus').textContent;
+    const start = () => document.getElementById('rbStart');
+    const init = { rows: rows().length, selected: list.querySelector('.rb-row.selected')?.dataset.hash.slice(0, 2), focused: document.activeElement === list,
+      status: status(), title: document.getElementById('rbMsgTitle').textContent, readOnly: document.getElementById('rbMsg').readOnly };
+    key(list, { key: 's', code: 'KeyS' });
+    const oldestSquash = { status: status(), disabled: start().disabled };
+    key(list, { key: 'p', code: 'KeyP' });
+    key(list, { key: 'ArrowUp' });
+    key(list, { key: 's', code: 'KeyS' });
+    const msg = document.getElementById('rbMsg');
+    const squash = { title: document.getElementById('rbMsgTitle').textContent, readOnly: msg.readOnly, value: msg.value, disabled: start().disabled };
+    msg.value = 'Combined message';
+    msg.dispatchEvent(new Event('input'));
+    list.focus();
+    key(list, { key: 'ArrowUp' });
+    key(list, { key: 'ArrowUp', altKey: true });
+    key(list, { key: 'ArrowUp' });
+    key(list, { key: 'Delete' });
+    const order = state();
+    document.getElementById('rbStart').click();
+    await wait(30);
+    return { init, oldestSquash, squash, order, steps: sent('rebaseStart').at(-1)?.steps };
+  })()`);
+  check('rebase dialog: the commits newest first, the starting one selected', r.init.rows === 5 && r.init.selected === 'c1' && r.init.focused, r.init);
+  check('rebase dialog: pushed commits are pointed out', r.init.status.startsWith('2 of these commits are already pushed'), r.init.status);
+  check('rebase dialog: a pick shows its message read-only', r.init.title === 'Commit Message' && r.init.readOnly, r.init);
+  check('rebase dialog: the oldest commit has nothing to squash into', r.oldestSquash.disabled && r.oldestSquash.status.includes('no kept commit below it'), r.oldestSquash);
+  check('rebase dialog: squash shows the combined message to edit', r.squash.title === 'Message of the squashed commit (2 commits)' && !r.squash.readOnly
+    && r.squash.value.startsWith('Вопросы об узлах') && r.squash.value.includes('\n\nДоступ тенанта') && !r.squash.disabled, r.squash);
+  check('rebase dialog: ⌥↑ moves, Delete drops', r.order.join() === 'drop:b2,pick:f2,pick:m1,squash:f1,pick:c1', r.order);
+  check('rebase dialog: Start sends the todo oldest first, the new message on the kept commit',
+    JSON.stringify(r.steps) === JSON.stringify([
+      { hash: r.steps?.[0]?.hash, action: 'pick', message: 'Combined message' }, { hash: r.steps?.[1]?.hash, action: 'squash' },
+      { hash: r.steps?.[2]?.hash, action: 'pick' }, { hash: r.steps?.[3]?.hash, action: 'pick' }, { hash: r.steps?.[4]?.hash, action: 'drop' },
+    ]) && r.steps.map((s) => s.hash.slice(0, 2)).join() === 'c1,f1,m1,f2,b2', r.steps);
+
+  r = await evaluate(`(async () => {
+    const list = document.getElementById('rbList');
+    const rows = () => [...list.querySelectorAll('.rb-row')];
+    const state = () => rows().map((e) => e.className.match(/act-(\\w+)/)[1] + ':' + e.dataset.hash.slice(0, 2));
+    document.getElementById('rbReset').click();
+    const reset = state();
+    rows()[0].dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    list.focus();
+    key(list, { key: 'ArrowDown', shiftKey: true });
+    key(list, { key: 'ArrowDown', shiftKey: true });
+    key(list, { key: 'f', code: 'KeyF' });
+    const fixup = state();
+    rows()[4].dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    key(list, { key: 'r', code: 'KeyR' });
+    const msg = document.getElementById('rbMsg');
+    const reword = { focused: document.activeElement === msg, title: document.getElementById('rbMsgTitle').textContent };
+    msg.value = 'Reworded subject\\n\\nbody';
+    msg.dispatchEvent(new Event('input'));
+    const subject = rows()[4].querySelector('.rb-subject');
+    const shown = { text: subject.textContent, changed: subject.classList.contains('changed') };
+    key(msg, { key: 'Enter', metaKey: true });
+    key(list, { key: 'Escape' });
+    await wait(30);
+    return { reset, fixup, reword, shown, steps: sent('rebaseStart').at(-1).steps, cancel: sent('cancel').length };
+  })()`);
+  check('rebase dialog: Reset puts everything back', r.reset.join() === 'pick:b2,pick:m1,pick:f2,pick:f1,pick:c1', r.reset);
+  check('rebase dialog: fixup on several commits goes into the oldest of them', r.fixup.join() === 'fixup:b2,fixup:m1,pick:f2,pick:f1,pick:c1', r.fixup);
+  check('rebase dialog: Reword edits the message below and the row shows the new subject', r.reword.focused && r.reword.title === 'New Commit Message'
+    && r.shown.text === 'Reworded subject' && r.shown.changed, r);
+  check('rebase dialog: ⌘⏎ starts, Esc cancels', r.steps[0].action === 'reword' && r.steps[0].message === 'Reworded subject\n\nbody' && r.cancel === 1, r);
 } catch (e) {
   console.error(e);
   failures++;

@@ -192,8 +192,15 @@ async function main() {
     isNew: false, commits: pushCommits, more: false, remoteBranches: ['main', 'feature/spa-parallel', 'feature/log'],
   };
 
+  // Interactive Rebase: the five newest commits of the history above, newest first, two of them pushed.
+  const rebaseCommits = commits.slice(2, 7).map((c, i) => ({
+    ...c, message: i === 1 ? `${c.subject}\n\nТело сообщения: подробности изменения.` : c.subject, pushed: i >= 3,
+  }));
+
   interface PageOptions {
-    view?: 'panel' | 'dialog' | 'diff' | 'push';
+    view?: 'panel' | 'dialog' | 'diff' | 'push' | 'message' | 'rebase';
+    /** Panel: fields of the state message to change. */
+    state?: object;
     /** Panel: JetBrains' non-modal commit interface (form and checkboxes in the panel). */
     nonModal?: boolean;
     /** Panel: persisted webview state. */
@@ -213,7 +220,7 @@ async function main() {
 --vscode-editor-font-family: "JetBrains Mono", Menlo, monospace; --vscode-editor-font-size: 13px; --vscode-editor-font-weight: normal;}</style>
 </head><body class="vscode-dark" data-view="${view}"${o.nonModal ? ' data-non-modal' : ''}><div id="app"></div>
 <script>
-const STATE = ${JSON.stringify(state)};
+const STATE = ${JSON.stringify({ ...state, operation: null, ...o.state })};
 const PALETTE = ${JSON.stringify(palette)};
 const UI = ${JSON.stringify(o.ui ?? {})};
 const INIT = ${JSON.stringify(o.init ?? null)};
@@ -295,6 +302,18 @@ ${o.script ? `window.addEventListener('load', () => setTimeout(() => { ${o.scrip
     init: { type: 'pushInit', info: pushInfo, prefs: { pushTags: true, tagsMode: 'all', preview: true, mode: 'unified' } },
     script: `document.querySelector('#pList .pcommit:last-child').click();`,
   });
+  page('rebasing', {
+    ui: { ...base, mode: 'unified' },
+    state: {
+      operation: { kind: 'rebase', branch: 'feature/log', target: 'master', step: 2, total: 5 },
+      files: [{ ...files[1], kind: 'conflict', group: 'conflicts' }, ...files.slice(2)],
+    },
+  });
+  page('message', {
+    view: 'message',
+    init: { type: 'messageInit', hint: `${commits[2].hash.slice(0, 8)}  ${commits[2].subject}`, message: `${commits[2].subject}\n\nТело сообщения.` },
+  });
+  page('rebase', { view: 'rebase', init: { type: 'rebaseInit', commits: rebaseCommits, from: rebaseCommits[4].hash } });
   console.log(JSON.stringify({ outDir, palette, sampleIcon: files[2].icon, folder }, null, 1));
 }
 

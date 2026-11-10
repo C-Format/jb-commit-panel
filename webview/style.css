@@ -896,6 +896,81 @@ body[data-view="push"] {
 }
 .push-foot select:disabled { opacity: 0.5; }
 
+/* ------------------------------------------------------------ a stopped rebase / merge / cherry-pick / revert */
+
+.op-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px 4px 8px;
+  border-bottom: 1px solid var(--border);
+  background: var(--vscode-editorWidget-background, var(--vscode-panel-background));
+}
+.op-bar[hidden], .op-bar .btn[hidden] { display: none; }
+.op-icon { flex: none; color: var(--vscode-editorWarning-foreground, var(--vscode-notificationsWarningIcon-foreground)); }
+/* What is going on, and below it what to do. */
+.op-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.op-what, .op-hint { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.op-hint { color: var(--muted); }
+.op-bar .btn { flex: none; height: 22px; padding: 0 8px; }
+
+/* ------------------------------------------------------------ Edit Commit Message and Interactive Rebase dialogs */
+
+body[data-view="message"], body[data-view="rebase"] {
+  background: var(--vscode-editorWidget-background, var(--vscode-panel-background, var(--vscode-editor-background)));
+}
+.msgdlg { height: 100%; display: flex; flex-direction: column; gap: 8px; padding: 10px 16px 0; }
+.msg-hint { flex: none; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.msgdlg textarea.message { flex: 1 1 0; min-height: 80px; resize: none; }
+
+.rb { height: 100%; display: flex; flex-direction: column; padding: 6px 16px 0; }
+.rb-toolbar { flex: none; display: flex; align-items: center; gap: 2px; height: 34px; }
+.tb.tbtext { width: auto; gap: 4px; padding: 0 7px; }
+.rb-list {
+  flex: 1 1 0;
+  min-height: 110px;
+  overflow: auto;
+  padding: 4px 0;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  outline: none;
+}
+.rb-row {
+  height: var(--row-height);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 8px;
+  margin: 0 4px;
+  border-radius: 4px;
+  white-space: nowrap;
+  cursor: default;
+  user-select: none;
+}
+.rb-row:hover { background: var(--vscode-list-hoverBackground); }
+.rb-row.selected, .rb-row.selected:hover { background: var(--vscode-list-inactiveSelectionBackground); }
+.rb-list:focus .rb-row.selected {
+  background: var(--vscode-list-activeSelectionBackground);
+  color: var(--vscode-list-activeSelectionForeground);
+}
+.rb-action { flex: none; width: 74px; display: inline-flex; align-items: center; gap: 5px; color: var(--muted); }
+.rb-action .codicon { font-size: 14px; }
+.rb-subject { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.rb-subject.changed { color: var(--vscode-gitDecoration-modifiedResourceForeground); }
+.rb-author { flex: none; width: 120px; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
+.rb-date { flex: none; width: 128px; overflow: hidden; color: var(--muted); }
+.act-reword .rb-action { color: var(--vscode-gitDecoration-modifiedResourceForeground); }
+.act-squash .rb-action, .act-fixup .rb-action { color: var(--vscode-charts-purple, var(--vscode-gitDecoration-renamedResourceForeground)); }
+/* Squash and fixup go into the kept commit below them. */
+.act-squash .rb-subject, .act-fixup .rb-subject { padding-left: 16px; }
+.act-drop .rb-action { color: var(--vscode-gitDecoration-deletedResourceForeground); }
+.act-drop .rb-subject, .act-drop .rb-author, .act-drop .rb-date { text-decoration: line-through; opacity: 0.6; }
+.rb-list:focus .rb-row.selected > * { color: inherit; }
+.rb .titled { margin-top: 6px; }
+.rb textarea.rb-msg { flex: 0 0 30%; min-height: 70px; resize: none; }
+.rb textarea.rb-msg[readonly] { color: var(--muted); }
+
 /* ------------------------------------------------------------ Stash tab */
 
 .stash-row .icon.codicon { color: var(--muted); }

@@ -3,7 +3,7 @@
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
-import { Git, isInSequencerState } from './git';
+import { filesWithConflictMarkers, Git, isInSequencerState, type OperationState } from './git';
 import { getGitApi, type GitAPI } from './gitApi';
 import { DiffWindow } from './diffWindow';
 import { IconResolver } from './icons';
@@ -12,6 +12,7 @@ import { LogActions } from './logActions';
 import { StashController } from './stash';
 import { modalEditorsEnabled, ModalSize, openModalEditor } from './modal';
 import { PushDialog } from './push';
+import { MessageDialog, RebaseDialog } from './historyDialogs';
 import type {
   CommitRequest, DialogPrefs, DiffMessage, FileEntry, FromWebview, StateMessage, SyntaxPalette, ToWebview, ViewKind,
 } from './shared/protocol';
@@ -116,6 +117,7 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
   private truncated = 0;
   private head: { branch: string | null; short: string | null } = { branch: null, short: null };
   private merging = false;
+  private operation: OperationState | null = null;
   private error?: string;
   private palette: SyntaxPalette = {};
   private readonly icons = new IconResolver();
@@ -136,9 +138,19 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
   readonly stash: StashController;
   /** Push Commits dialog (⇧⌘K). */
   readonly pushDialog: PushDialog;
+  /** Edit Commit Message and Interactive Rebase dialogs of the Log. */
+  readonly messageDialog: MessageDialog;
+  readonly rebaseDialog: RebaseDialog;
 
   constructor(private readonly ctx: vscode.ExtensionContext) {
     this.dialogSize = new ModalSize(ctx.globalState, DIALOG_SIZE_KEY, DEFAULT_DIALOG_SIZE);
+    const dialogHost = {
+      globalState: ctx.globalState,
+      webviewOptions: () => this.webviewOptions(),
+      html: (webview: vscode.Webview, kind: ViewKind) => this.html(webview, kind),
+    };
+    this.messageDialog = new MessageDialog(dialogHost);
+    this.rebaseDialog = new RebaseDialog(dialogHost);
     this.diffWindow = new DiffWindow({
       git: () => this.git,
       root: () => this.root,
@@ -166,6 +178,8 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
       refresh: () => this.refresh(),
       setDraftMessage: (message) => this.setDraftMessage(message),
       showLocalChanges: () => this.showTab('changes'),
+      editMessage: (hint, message) => this.messageDialog.ask('Edit Commit Message', { hint, message }),
+      chooseRebase: (title, range, from) => this.rebaseDialog.ask(title, { commits: RebaseDialog.commits(range), from }),
     });
     this.stash = new StashController({
       git: () => this.git,
@@ -195,6 +209,8 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
       closeOtherModals: () => {
         if (this.dialog?.modal) this.dialog.panel.dispose();
         this.diffWindow.closeModal();
+        this.messageDialog.window.closeModal();
+        this.rebaseDialog.window.closeModal();
       },
     });
     this.initialized = this.init();
@@ -298,6 +314,16 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
     try {
       if (m.type === 'logAction') {
         if (client.kind === 'panel') await this.logAction(m);
+        return;
+      }
+      if (m.type === 'operation') {
+        if (m.action === 'continue') await this.actions.continueOperation();
+        else if (m.action === 'skip') await this.actions.skipCommit();
+        else await this.actions.abortOperation();
+        return;
+      }
+      if (m.type === 'editMessage') {
+        if (client.kind === 'panel') await this.actions.editMessage({ hash: m.hash });
         return;
       }
       if (StashController.handles(m)) {
@@ -433,7 +459,9 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
       this.repoDisposables.push(w, w.onDidChange(onEvent), w.onDidCreate(onEvent), w.onDidDelete(onEvent));
     };
     watch(root, '**');
-    if (this.gitDir && !this.gitDir.startsWith(root + path.sep)) watch(this.gitDir, '{index,HEAD,MERGE_HEAD,refs/**,logs/refs/stash}');
+    if (this.gitDir && !this.gitDir.startsWith(root + path.sep)) {
+      watch(this.gitDir, '{index,HEAD,MERGE_HEAD,CHERRY_PICK_HEAD,REVERT_HEAD,REBASE_HEAD,refs/**,logs/refs/stash}');
+    }
 
     const apiRepo = this.api?.getRepository(vscode.Uri.file(root));
     if (apiRepo) this.repoDisposables.push(apiRepo.state.onDidChange(() => this.scheduleRefresh()));
@@ -446,8 +474,8 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
     if (i < 0) return true;
     const rest = file.slice(i + marker.length);
     // logs/refs/stash: dropping a stash other than the newest only rewrites the stash reflog.
-    return rest === 'index' || rest === 'HEAD' || rest === 'MERGE_HEAD' || rest.startsWith(`refs${path.sep}`)
-      || rest === ['logs', 'refs', 'stash'].join(path.sep);
+    return ['index', 'HEAD', 'MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'REBASE_HEAD'].includes(rest)
+      || rest.startsWith(`refs${path.sep}`) || rest === ['logs', 'refs', 'stash'].join(path.sep);
   }
 
   // ------------------------------------------------------------ refresh
@@ -491,6 +519,7 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
     if (!root) {
       this.files = [];
       this.byPath.clear();
+      this.operation = null;
       this.error = undefined;
       return;
     }
@@ -508,10 +537,12 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
       this.byPath = new Map(this.files.map((f) => [f.path, f]));
       this.head = head;
       this.merging = this.gitDir ? await isInSequencerState(this.gitDir) : false;
+      this.operation = this.gitDir ? await this.git.operationState(root, this.gitDir) : null;
       this.error = undefined;
     } catch (e) {
       this.files = [];
       this.byPath.clear();
+      this.operation = null;
       this.error = errorText(e);
     }
   }
@@ -532,6 +563,7 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
       branch: this.head.branch,
       headShort: this.head.short,
       merging: this.merging,
+      operation: this.operation,
       files,
       truncated: this.truncated,
       folderIcon: folder.closed,
@@ -703,7 +735,7 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
 
   /** Returns false when the user backs out at the conflict-markers question. */
   private async runCommit(root: string, req: CommitRequest, files: FileEntry[]): Promise<boolean> {
-    const conflicted = await this.filesWithConflictMarkers(root, files.filter((f) => f.kind === 'conflict'));
+    const conflicted = await filesWithConflictMarkers(root, files.filter((f) => f.kind === 'conflict').map((f) => f.path));
     if (conflicted.length) {
       const answer = await vscode.window.showWarningMessage(
         `${conflicted.length === 1 ? conflicted[0] : `${conflicted.length} files`} still contain${conflicted.length === 1 ? 's' : ''} conflict markers.`,
@@ -721,19 +753,6 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
       author: req.author?.trim() || undefined,
     });
     return true;
-  }
-
-  private async filesWithConflictMarkers(root: string, files: FileEntry[]): Promise<string[]> {
-    const out: string[] = [];
-    for (const f of files) {
-      try {
-        const text = await fs.readFile(path.join(root, f.path), 'utf8');
-        if (/^<{7}( |$)/m.test(text) && /^>{7}( |$)/m.test(text)) out.push(f.path);
-      } catch {
-        /* deleted on one side: nothing to check */
-      }
-    }
-    return out;
   }
 
   async rollback(paths: string[]): Promise<void> {
@@ -1039,6 +1058,8 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
     this.dialog?.panel.dispose();
     this.diffWindow.dispose();
     this.pushDialog.dispose();
+    this.messageDialog.dispose();
+    this.rebaseDialog.dispose();
     for (const d of [...this.repoDisposables, ...this.disposables]) d.dispose();
   }
 }

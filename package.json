@@ -2,7 +2,7 @@
   "name": "jb-commit-panel",
   "displayName": "JB Commit Panel",
   "description": "JetBrains-style Git tool window: Local Changes with the diff in the panel, Commit Changes and Push Commits dialogs, Stash, and a Log with the commit graph, branches and filters.",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "publisher": "DrFormat",
   "license": "MIT",
   "icon": "resources/icon.png",
@@ -68,6 +68,18 @@
         "displayName": "Push Commits",
         "selector": [{ "filenamePattern": "*.jbcp-push-dialog" }],
         "priority": "option"
+      },
+      {
+        "viewType": "jbCommitPanel.messageDialog",
+        "displayName": "Edit Commit Message",
+        "selector": [{ "filenamePattern": "*.jbcp-message-dialog" }],
+        "priority": "option"
+      },
+      {
+        "viewType": "jbCommitPanel.rebaseDialog",
+        "displayName": "Interactive Rebase",
+        "selector": [{ "filenamePattern": "*.jbcp-rebase-dialog" }],
+        "priority": "option"
       }
     ],
     "configuration": {
@@ -84,6 +96,9 @@
       { "command": "jbCommitPanel.refresh", "title": "Refresh", "category": "JB Commit Panel", "icon": "$(refresh)" },
       { "command": "jbCommitPanel.commit", "title": "Commit…", "category": "JB Commit Panel" },
       { "command": "jbCommitPanel.push", "title": "Push…", "category": "JB Commit Panel", "icon": "$(repo-push)" },
+      { "command": "jbCommitPanel.continueOperation", "title": "Continue Rebase, Cherry-Pick or Revert", "category": "JB Commit Panel" },
+      { "command": "jbCommitPanel.skipCommit", "title": "Skip Commit (Rebase)", "category": "JB Commit Panel" },
+      { "command": "jbCommitPanel.abortOperation", "title": "Abort Rebase, Merge, Cherry-Pick or Revert", "category": "JB Commit Panel" },
       { "command": "jbCommitPanel.openSettings", "title": "Open Settings", "category": "JB Commit Panel" },
       { "command": "jbCommitPanel.ctx.commitFile", "title": "Commit File…" },
       { "command": "jbCommitPanel.ctx.commitFiles", "title": "Commit Files…" },
@@ -105,6 +120,9 @@
       { "command": "jbCommitPanel.log.reset", "title": "Reset Current Branch to Here…" },
       { "command": "jbCommitPanel.log.revert", "title": "Revert Commit" },
       { "command": "jbCommitPanel.log.undoCommit", "title": "Undo Commit…" },
+      { "command": "jbCommitPanel.log.editMessage", "title": "Edit Commit Message…" },
+      { "command": "jbCommitPanel.log.dropCommit", "title": "Drop Commit…" },
+      { "command": "jbCommitPanel.log.interactiveRebase", "title": "Interactively Rebase from Here…" },
       { "command": "jbCommitPanel.log.newBranch", "title": "New Branch…" },
       { "command": "jbCommitPanel.log.newTag", "title": "New Tag…" },
       { "command": "jbCommitPanel.log.goChild", "title": "Go to Child Commit" },
@@ -113,6 +131,8 @@
       { "command": "jbCommitPanel.branch.checkout", "title": "Checkout" },
       { "command": "jbCommitPanel.branch.newBranch", "title": "New Branch from Selected…" },
       { "command": "jbCommitPanel.branch.merge", "title": "Merge into Current Branch" },
+      { "command": "jbCommitPanel.branch.rebaseOnto", "title": "Rebase Current Branch onto Selected" },
+      { "command": "jbCommitPanel.branch.checkoutRebase", "title": "Checkout and Rebase onto Current Branch" },
       { "command": "jbCommitPanel.branch.update", "title": "Update" },
       { "command": "jbCommitPanel.branch.push", "title": "Push…" },
       { "command": "jbCommitPanel.branch.rename", "title": "Rename…" },
@@ -171,7 +191,12 @@
         { "command": "jbCommitPanel.stash.pop", "when": "false" },
         { "command": "jbCommitPanel.stash.branch", "when": "false" },
         { "command": "jbCommitPanel.stash.showDiff", "when": "false" },
-        { "command": "jbCommitPanel.stash.drop", "when": "false" }
+        { "command": "jbCommitPanel.stash.drop", "when": "false" },
+        { "command": "jbCommitPanel.log.editMessage", "when": "false" },
+        { "command": "jbCommitPanel.log.dropCommit", "when": "false" },
+        { "command": "jbCommitPanel.log.interactiveRebase", "when": "false" },
+        { "command": "jbCommitPanel.branch.rebaseOnto", "when": "false" },
+        { "command": "jbCommitPanel.branch.checkoutRebase", "when": "false" }
       ],
       "view/title": [
         { "command": "jbCommitPanel.refresh", "when": "view == jbCommitPanel.localChanges", "group": "navigation" },
@@ -199,12 +224,17 @@
         { "command": "jbCommitPanel.log.reset", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection == 'commit'", "group": "4_reset@1" },
         { "command": "jbCommitPanel.log.revert", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection == 'commit'", "group": "4_reset@2" },
         { "command": "jbCommitPanel.log.undoCommit", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection == 'commit' && head", "group": "4_reset@3" },
+        { "command": "jbCommitPanel.log.editMessage", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection == 'commit'", "group": "4_reset@4" },
+        { "command": "jbCommitPanel.log.dropCommit", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection == 'commit'", "group": "4_reset@5" },
+        { "command": "jbCommitPanel.log.interactiveRebase", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection == 'commit'", "group": "4_reset@6" },
         { "command": "jbCommitPanel.log.newBranch", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection == 'commit'", "group": "5_new@1" },
         { "command": "jbCommitPanel.log.newTag", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection == 'commit'", "group": "5_new@2" },
         { "command": "jbCommitPanel.log.goChild", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection == 'commit'", "group": "6_nav@1" },
         { "command": "jbCommitPanel.log.goParent", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection == 'commit'", "group": "6_nav@2" },
         { "command": "jbCommitPanel.branch.checkout", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection == 'branch' && !current", "group": "1_checkout@1" },
         { "command": "jbCommitPanel.branch.newBranch", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection == 'branch'", "group": "1_checkout@2" },
+        { "command": "jbCommitPanel.branch.checkoutRebase", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection == 'branch' && branchKind == 'local' && !current", "group": "1_checkout@3" },
+        { "command": "jbCommitPanel.branch.rebaseOnto", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection == 'branch' && branchKind != 'head' && !current", "group": "2_merge@0" },
         { "command": "jbCommitPanel.branch.merge", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection == 'branch' && !current", "group": "2_merge@1" },
         { "command": "jbCommitPanel.branch.update", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection == 'branch' && branchKind != 'remote'", "group": "3_sync@1" },
         { "command": "jbCommitPanel.branch.push", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection == 'branch' && branchKind != 'remote'", "group": "3_sync@2" },
