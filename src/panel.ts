@@ -13,8 +13,9 @@ import { StashController } from './stash';
 import { modalEditorsEnabled, ModalSize, openModalEditor } from './modal';
 import { PushDialog } from './push';
 import { MessageDialog, RebaseDialog } from './historyDialogs';
+import { autosquashMessage } from './shared/messages';
 import type {
-  CommitRequest, DialogPrefs, DiffMessage, FileEntry, FromWebview, StateMessage, SyntaxPalette, ToWebview, ViewKind,
+  CommitRequest, DialogPrefs, DiffMessage, FileEntry, FixupTarget, FromWebview, StateMessage, SyntaxPalette, ToWebview, ViewKind,
 } from './shared/protocol';
 import { loadSyntaxPalette } from './theme';
 import { errorText, firstLine, makeDiff, MAX_DIFF_BYTES, minimalEdit, readWorkingFile, realPath, webviewHtml } from './util';
@@ -106,6 +107,8 @@ interface Dialog {
   included: string[] | null;
   /** Opened with "Commit and Push" (⌥⌘K): that becomes the default button. */
   push: boolean;
+  /** Fixup… / Squash Into… (Log): the dialog makes a fixup / squash commit for this commit. */
+  fixup: FixupTarget | null;
 }
 
 /** Commit message typed in the dialog, kept when the dialog is closed without committing. */
@@ -121,7 +124,7 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
   private panelClient?: Client;
   private dialog?: Dialog;
   /** What the dialog being opened as a custom editor should check (picked up in resolveCustomEditor). */
-  private dialogRequest?: { included: string[] | null; push: boolean };
+  private dialogRequest?: { included: string[] | null; push: boolean; fixup: FixupTarget | null };
   private readonly disposables: vscode.Disposable[] = [];
   private repoDisposables: vscode.Disposable[] = [];
   private git = new Git();
@@ -196,7 +199,7 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
       setDraftMessage: (message) => this.setDraftMessage(message),
       showLocalChanges: () => this.showTab('changes'),
       editMessage: (hint, message, title = 'Edit Commit Message') => this.messageDialog.ask(title, { hint, message }),
-      chooseRebase: (title, range, from) => this.rebaseDialog.ask(title, { commits: RebaseDialog.commits(range), from }),
+      chooseRebase: (title, range, from, plan) => this.rebaseDialog.ask(title, { commits: RebaseDialog.commits(range), from, steps: plan }),
     });
     this.stash = new StashController({
       git: () => this.git,
@@ -404,7 +407,8 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
           await this.openCommitDialog(m.paths, m.push);
           break;
         case 'draft':
-          if (client === this.dialog?.client) {
+          // A fixup / squash commit's message isn't a draft: the one typed for a normal commit stays.
+          if (client === this.dialog?.client && !this.dialog.fixup) {
             const draft: Draft = { message: m.message, author: m.author };
             await this.ctx.workspaceState.update(DRAFT_KEY, draft);
           }
@@ -791,18 +795,22 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
     // Close the dialog (or clear the panel form) before "busy: false" lets the Commit button work again.
     const dialog = this.dialog;
     const fromDialog = !!dialog && dialog.client === client;
+    const fixup = fromDialog ? dialog.fixup : null;
     if (fromDialog) dialog.panel.dispose();
     else this.postTo(client, { type: 'committed' });
     this.setBusy(false);
-    await this.rememberMessage(message);
-    if (fromDialog) await this.ctx.workspaceState.update(DRAFT_KEY, undefined);
+    // A fixup / squash commit's message is made up: no history entry, and the draft stays for later.
+    if (!fixup) await this.rememberMessage(message);
+    if (fromDialog && !fixup) await this.ctx.workspaceState.update(DRAFT_KEY, undefined);
     vscode.window.setStatusBarMessage(
       amend ? '$(check) Amended the last commit' : `$(check) Committed ${files.length} file${files.length === 1 ? '' : 's'}`,
       4000,
     );
     await this.refresh();
     // "Commit and Push…": the Push Commits dialog, like JetBrains.
-    if (req.push) await this.pushDialog.show();
+    if (req.push && !fixup) await this.pushDialog.show();
+    // "Commit and Rebase…": the interactive rebase with the new commit already in place under its target.
+    if (req.rebase && fixup) await this.actions.interactiveRebase({ hash: fixup.hash }, { autosquash: true });
   }
 
   /** Returns false when the user backs out at the conflict-markers question. */
@@ -882,20 +890,26 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
    * Opens the Commit Changes dialog (an editor tab) with the given files checked, or everything in
    * Changes when no files are given. A dialog that is already open is brought forward instead.
    */
-  async openCommitDialog(paths: string[] | undefined, push = false): Promise<void> {
+  async openCommitDialog(paths: string[] | undefined, push = false, fixup: FixupTarget | null = null): Promise<void> {
     await this.initialized;
     const included = paths?.length ? paths : null;
     const dialog = this.dialog;
     if (dialog) {
+      // To or from a fixup / squash commit: its message, or back to the draft of a normal commit.
+      const switched = dialog.fixup?.hash !== fixup?.hash || dialog.fixup?.kind !== fixup?.kind;
       dialog.included = included;
       dialog.push = push;
-      this.postTo(dialog.client, { type: 'include', included, push });
+      dialog.fixup = fixup;
+      this.postTo(dialog.client, {
+        type: 'include', included, push, fixup,
+        message: switched ? fixup ? autosquashMessage(fixup.kind, fixup.subject) : this.draft().message : undefined,
+      });
       // reveal() would take the editor out of the modal part (and close it); opening it again just shows it.
       if (dialog.kind === 'editor') await this.openDialogEditor(false);
       else dialog.panel.reveal(undefined, false);
       return;
     }
-    this.dialogRequest = { included, push };
+    this.dialogRequest = { included, push, fixup };
     this.pushDialog.closeModal(); // one modal window at a time
     if (await this.openDialogEditor(true)) return;
     this.dialogRequest = undefined;
@@ -911,7 +925,7 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
       light: vscode.Uri.joinPath(this.ctx.extensionUri, 'resources', 'commit-light.svg'),
       dark: vscode.Uri.joinPath(this.ctx.extensionUri, 'resources', 'commit-dark.svg'),
     };
-    this.attachDialog(panel, 'tab', included, push);
+    this.attachDialog(panel, 'tab', included, push, fixup);
   }
 
   /**
@@ -932,17 +946,18 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
       const request = this.dialogRequest;
       this.dialogRequest = undefined;
       const modal = !!request && modalEditorsEnabled();
-      this.attachDialog(panel, 'editor', request?.included ?? null, request?.push ?? false, modal);
+      this.attachDialog(panel, 'editor', request?.included ?? null, request?.push ?? false, request?.fixup ?? null, modal);
     },
   };
 
   private attachDialog(
-    panel: vscode.WebviewPanel, kind: Dialog['kind'], included: string[] | null, push: boolean, modal = false,
+    panel: vscode.WebviewPanel, kind: Dialog['kind'], included: string[] | null, push: boolean, fixup: FixupTarget | null,
+    modal = false,
   ): void {
     if (this.dialog && this.dialog.panel !== panel) this.dialog.panel.dispose();
     panel.webview.options = this.webviewOptions();
     const client = makeClient('dialog', panel.webview, () => panel.visible);
-    const dialog: Dialog = { panel, client, kind, modal, included, push };
+    const dialog: Dialog = { panel, client, kind, modal, included, push, fixup };
     this.dialog = dialog;
     const subscriptions = [
       panel.webview.onDidReceiveMessage((m: FromWebview) => void this.onMessage(m, client)),
@@ -961,15 +976,62 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
   private postDialogInit(client: Client): void {
     const dialog = this.dialog;
     if (!dialog || dialog.client !== client) return;
-    const draft = this.ctx.workspaceState.get<Draft>(DRAFT_KEY);
+    const draft = this.draft();
+    const fixup = dialog.fixup;
     this.postTo(client, {
       type: 'dialogInit',
       included: dialog.included,
       push: dialog.push,
-      message: draft?.message ?? '',
-      author: draft?.author ?? '',
+      message: fixup ? autosquashMessage(fixup.kind, fixup.subject) : draft.message,
+      author: draft.author,
       prefs: this.ctx.globalState.get<DialogPrefs>(DIALOG_PREFS_KEY) ?? {},
+      fixup,
     });
+  }
+
+  private draft(): Draft {
+    const draft = this.ctx.workspaceState.get<Draft>(DRAFT_KEY);
+    return { message: draft?.message ?? '', author: draft?.author ?? '' };
+  }
+
+  /**
+   * Fixup… / Squash Into… (Log): local changes become a "fixup! <subject>" / "squash! <subject>" commit
+   * in the commit dialog (every change checked); its Commit and Rebase… squashes it into the commit.
+   */
+  async fixupInto(c: { hash?: string } | undefined, kind: FixupTarget['kind']): Promise<void> {
+    const root = this.root;
+    const hash = c?.hash;
+    if (!root || !hash) return;
+    if (!(await this.git.isInHead(root, hash))) {
+      void vscode.window.showInformationMessage(`${hash.slice(0, 8)} is not in the current branch: check out its branch to ${kind === 'fixup' ? 'fix it up' : 'squash into it'}.`);
+      return;
+    }
+    const changes = this.files.filter((f) => f.group === 'changes').map((f) => f.path);
+    if (!changes.length) {
+      void vscode.window.showInformationMessage(`There are no local changes to ${kind === 'fixup' ? 'fix up' : 'squash into'} ${hash.slice(0, 8)}.`);
+      return;
+    }
+    // The subject as git sees it (%s, the first paragraph), like `git commit --fixup`: autosquash matches it.
+    const subject = (await this.git.text(root, ['log', '-1', '--no-color', '--format=%s', hash, '--'])).trim();
+    const target: FixupTarget = { kind, hash, subject };
+    if (this.nonModal) {
+      // The panel's own form: the message, every change checked.
+      await this.showTab('changes');
+      if (this.panelClient) {
+        this.postTo(this.panelClient, { type: 'setMessage', message: autosquashMessage(kind, subject) });
+        this.postTo(this.panelClient, { type: 'focusMessage', include: changes });
+      }
+      return;
+    }
+    await this.openCommitDialog(undefined, false, target);
+  }
+
+  /** The open commit dialog commits as if its button was pressed, without the webview (smoke test). */
+  async commitOpenDialog(req: { message: string; paths: string[]; rebase?: boolean }): Promise<boolean> {
+    const dialog = this.dialog;
+    if (!dialog) return false;
+    await this.commit({ type: 'commit', message: req.message, amend: false, paths: req.paths, push: false, rebase: req.rebase }, dialog.client);
+    return true;
   }
 
   /** "Commit…" from the command palette. */

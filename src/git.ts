@@ -2,8 +2,9 @@
 import { spawn } from 'node:child_process';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
+import { AUTOSQUASH_PREFIX } from './shared/messages';
 import type {
-  CommitDetails, FileEntry, FileKind, GroupId, LogCommit, OperationKind, OperationState, RebaseStep, RefsInfo, StashEntry,
+  CommitDetails, FileEntry, FileKind, GroupId, LogCommit, OperationKind, OperationState, RebaseAction, RebaseStep, RefsInfo, StashEntry,
 } from './shared/protocol';
 
 export type { OperationKind, OperationState, RebaseAction, RebaseStep } from './shared/protocol';
@@ -445,6 +446,16 @@ export class Git {
 
   async abortOperation(root: string, kind: OperationKind): Promise<void> {
     await this.run(root, [kind, '--abort']);
+  }
+
+  /** `rebase.autoSquash` is on: an interactive rebase puts fixup! / squash! commits in place by itself. */
+  async autosquashByDefault(root: string): Promise<boolean> {
+    return (await this.text(root, ['config', '--bool', '--get', 'rebase.autoSquash']).catch(() => '')).trim() === 'true';
+  }
+
+  /** True when the commit is in the history of HEAD. */
+  async isInHead(root: string, hash: string): Promise<boolean> {
+    return this.run(root, ['merge-base', '--is-ancestor', hash, 'HEAD']).then(() => true, () => false);
   }
 
   /** A new message for the last commit; what is staged stays staged (`--only`). */
@@ -1001,6 +1012,48 @@ export function squashSteps(range: string[], chosen: Set<string>, message: strin
       steps.push({ hash: h, action: 'pick' });
     }
   }
+  return steps;
+}
+
+/**
+ * The plan `git rebase --autosquash` starts from: a "fixup! <subject>" / "squash! <subject>" commit
+ * (`commits` oldest first) goes right after the commit with that subject (or that hash), after the
+ * earlier fixups of it, as fixup / squash. Repeated prefixes ("fixup! fixup! x") point at x; a
+ * subject that matches no commit exactly may be the start of one.
+ */
+export function autosquashSteps(commits: Array<{ hash: string; subject: string }>): RebaseStep[] {
+  const strip = (s: string) => {
+    let rest = s;
+    while (AUTOSQUASH_PREFIX.test(rest)) rest = rest.replace(AUTOSQUASH_PREFIX, '');
+    return rest;
+  };
+  const bySubject = new Map<string, number>();
+  const moved = new Map<number, RebaseAction>();
+  const after = new Map<number, number[]>();
+  commits.forEach((c, i) => {
+    const kind = AUTOSQUASH_PREFIX.exec(c.subject)?.[1] as 'fixup' | 'squash' | undefined;
+    let target = -1;
+    if (kind) {
+      const rest = strip(c.subject);
+      target = bySubject.get(rest) ?? -1;
+      if (target < 0 && /^[0-9a-f]{4,40}$/i.test(rest)) target = commits.findIndex((x, j) => j < i && x.hash.startsWith(rest.toLowerCase()));
+      if (target < 0 && rest) target = commits.findIndex((x, j) => j < i && x.subject.startsWith(rest));
+    }
+    if (kind && target >= 0) {
+      moved.set(i, kind);
+      after.set(target, [...(after.get(target) ?? []), i]);
+    } else if (!bySubject.has(c.subject)) {
+      bySubject.set(c.subject, i);
+    }
+  });
+  const steps: RebaseStep[] = [];
+  const add = (i: number) => {
+    steps.push({ hash: commits[i].hash, action: moved.get(i) ?? 'pick' });
+    for (const j of after.get(i) ?? []) add(j);
+  };
+  commits.forEach((_, i) => {
+    if (!moved.has(i)) add(i);
+  });
   return steps;
 }
 

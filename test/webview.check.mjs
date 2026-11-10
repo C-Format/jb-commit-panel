@@ -1110,6 +1110,71 @@ try {
   check('rebase dialog: Reword edits the message below and the row shows the new subject', r.reword.focused && r.reword.title === 'New Commit Message'
     && r.shown.text === 'Reworded subject' && r.shown.changed, r);
   check('rebase dialog: ⌘⏎ starts, Esc cancels', r.steps[0].action === 'reword' && r.steps[0].message === 'Reworded subject\n\nbody' && r.cancel === 1, r);
+
+  // Commit and Rebase… after Fixup… / Squash Into…: the dialog starts from the autosquash plan.
+  await open('rebase-plan', 900, 600);
+  await evaluate(helpers);
+  r = await evaluate(`(async () => {
+    await wait(100);
+    const list = document.getElementById('rbList');
+    const rows = () => [...list.querySelectorAll('.rb-row')];
+    const state = () => rows().map((e) => e.className.match(/act-(\\w+)/)[1] + ':' + e.dataset.hash.slice(0, 2));
+    const first = { order: state(), selected: list.querySelector('.rb-row.selected')?.dataset.hash.slice(0, 2), title: document.getElementById('rbMsgTitle').textContent };
+    rows().find((e) => e.dataset.hash.startsWith('y1')).dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    const squash = { title: document.getElementById('rbMsgTitle').textContent, value: document.getElementById('rbMsg').value };
+    document.getElementById('rbStart').click();
+    await wait(30);
+    const steps = sent('rebaseStart').at(-1)?.steps;
+    document.getElementById('rbReset').click();
+    return { first, squash, steps, reset: state(), subjects: Object.fromEntries(rows().map((e) => [e.dataset.hash.slice(0, 2), e.querySelector('.rb-subject').textContent])) };
+  })()`);
+  check('rebase dialog with a plan: fixup! and squash! commits start under their targets, the fixup selected',
+    r.first.order.join() === 'pick:b2,pick:m1,fixup:x1,pick:f2,pick:f1,squash:y1,pick:c1' && r.first.selected === 'x1'
+    && r.first.title === `Fixed up into: ${r.subjects.f2}`, r.first);
+  check('rebase dialog with a plan: the squash! subject stays out of the combined message', r.squash.title === 'Message of the squashed commit (2 commits)'
+    && r.squash.value === `${r.subjects.c1}\n\nДобавка к сообщению.`, r.squash);
+  check('rebase dialog with a plan: Start sends it', r.steps?.map((s) => `${s.action}:${s.hash.slice(0, 2)}`).join() === 'pick:c1,squash:y1,pick:f1,pick:f2,fixup:x1,pick:m1,pick:b2'
+    && r.steps?.[0].message === `${r.subjects.c1}\n\nДобавка к сообщению.`, r.steps);
+  check('rebase dialog with a plan: Reset picks everything in the original order', r.reset.join() === 'pick:y1,pick:x1,pick:b2,pick:m1,pick:f2,pick:f1,pick:c1', r.reset);
+
+  // ------------------------------------------------------------ Commit Changes dialog for Fixup… / Squash Into…
+  await open('dialog-fixup', 1400, 900);
+  await evaluate(helpers);
+  r = await evaluate(`(async () => {
+    await wait(150);
+    const msg = document.getElementById('cmsg');
+    const first = {
+      message: msg.value, button: document.getElementById('commitBtn').textContent,
+      alt: document.getElementById('altCommit').textContent, menuOpen: !document.getElementById('commitMenu').hidden,
+      amendDisabled: document.getElementById('amendOpt').classList.contains('disabled'),
+    };
+    document.getElementById('amendOpt').click();
+    const amend = { checked: document.getElementById('amendCheck').classList.contains('on'), asked: sent('amendToggled').length };
+    document.getElementById('altCommit').click();
+    await wait(20);
+    const plain = sent('commit').at(-1);
+    key(msg, { key: 'Enter', metaKey: true });
+    const enter = sent('commit').at(-1);
+    key(msg, { key: 'k', code: 'KeyK', metaKey: true, altKey: true });
+    const altKey = sent('commit').at(-1);
+    document.getElementById('commitBtn').click();
+    const button = sent('commit').at(-1);
+    reply({ type: 'include', included: null, push: false, fixup: null, message: 'the draft of a normal commit' });
+    await wait(30);
+    const back = {
+      message: msg.value, button: document.getElementById('commitBtn').textContent, alt: document.getElementById('altCommit').textContent,
+      amendDisabled: document.getElementById('amendOpt').classList.contains('disabled'),
+    };
+    return { first, amend, plain, enter, altKey, button, commits: sent('commit').length, back };
+  })()`);
+  check('fixup dialog: "fixup! <subject>", Commit and Rebase… the main button, plain Commit in the ∨ menu', r.first.message.startsWith('fixup! ')
+    && r.first.button === 'Commit and Rebase…' && r.first.alt === 'Commit' && r.first.menuOpen, r.first);
+  check('fixup dialog: no Amend for a fixup commit', r.first.amendDisabled && !r.amend.checked && r.amend.asked === 0, r);
+  check('fixup dialog: ⌘⏎, ⌥⌘K and the main button commit with the rebase after it',
+    [r.enter, r.altKey, r.button].every((c) => c?.rebase === true && c.push === false), [r.enter, r.altKey, r.button]);
+  check('fixup dialog: Commit in the ∨ menu just commits', r.plain?.rebase === false && r.plain.push === false && r.commits === 4, r.plain);
+  check('fixup dialog: a normal Commit… afterwards gets its draft, Commit and Commit and Push… back', r.back.message === 'the draft of a normal commit'
+    && r.back.button === 'Commit' && r.back.alt.startsWith('Commit and Push…') && !r.back.amendDisabled, r.back);
 } catch (e) {
   console.error(e);
   failures++;

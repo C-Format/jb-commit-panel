@@ -55,11 +55,13 @@ Prefer the commit form inside the panel? Turn on **Use non-modal commit interfac
 
 **Compare with Current Branch** shows the commits of the branch that the current one doesn't have; ⇄ Swap shows the other way round, × ends the comparison. **Show Diff with Working Tree** (a branch) and **Compare with Local** (a commit) open the diff window with every file that differs from your working tree.
 
-**Commit actions** (right-click a commit): Copy Revision Number, Create Patch…, Show Diff, Compare with Local, Cherry-Pick, Checkout Revision, Reset Current Branch to Here…, Revert Commit, Undo Commit…, Edit Commit Message… (F2), Drop Commit…, Interactively Rebase from Here…, New Branch…, New Tag…, Go to Child Commit, Go to Parent Commit.
+**Commit actions** (right-click a commit): Copy Revision Number, Create Patch…, Show Diff, Compare with Local, Cherry-Pick, Checkout Revision, Reset Current Branch to Here…, Revert Commit, Undo Commit…, Edit Commit Message… (F2), Fixup…, Squash Into…, Drop Commit…, Interactively Rebase from Here…, New Branch…, New Tag…, Go to Child Commit, Go to Parent Commit.
 
 **With several commits selected**: Copy Revision Numbers, Create Patch… (one file, oldest commit first), Show Diff, Cherry-Pick (oldest first), Revert Commits (newest first), Drop Commits… and Squash Commits…. Squash Commits… asks for the message and makes one commit at the place of the oldest selected one; the commits between them stay, after it. A cherry-pick or revert that stops on a conflict goes on with the rest of the commits after Continue.
 
-**Interactively Rebase from Here…** opens a dialog with the commits from the selected one up to the latest, newest first like the log. Mark each one Pick, Reword, Squash, Fixup or Drop (P, R, S, F, D), and move them with ⌥↑ and ⌥↓. Squash and fixup go into the kept commit below them; with several commits selected, into the oldest of them. The message of a reworded or squashed commit is edited below the list. Start Rebasing runs it.
+**Interactively Rebase from Here…** opens a dialog with the commits from the selected one up to the latest, newest first like the log. Mark each one Pick, Reword, Squash, Fixup or Drop (P, R, S, F, D), and move them with ⌥↑ and ⌥↓. Squash and fixup go into the kept commit below them; with several commits selected, into the oldest of them. The message of a reworded or squashed commit is edited below the list. Start Rebasing runs it. With git's `rebase.autoSquash` turned on, "fixup! …" and "squash! …" commits start out under the commits they are for.
+
+**Fixup…** and **Squash Into…** put your local changes into an older commit. The Commit Changes dialog opens with the message "fixup! <subject>" (or "squash! <subject>"). **Commit and Rebase…** (⌘Enter) commits it and opens Interactive Rebase with it already under that commit, so Start Rebasing folds the changes in; **Commit** in the Commit ∨ menu makes the commit and leaves it for later. A squash adds its message to the commit's message (without the "squash!" line); a fixup keeps the commit's message.
 
 Anything that rewrites history or deletes data asks first. Editing commits that are already pushed warns that the branch will need a force push. The log refreshes by itself when branches, tags or HEAD move.
 
@@ -83,7 +85,7 @@ On Windows and Linux use Ctrl instead of ⌘ and Alt instead of ⌥.
 | Changes list | ⌥⌘Z | Rollback… |
 | Changes list | ⌥⌘A | Add to VCS (unversioned files) |
 | Changes list | Delete | Delete… the selected files |
-| Commit dialog | ⌘Enter | Commit |
+| Commit dialog | ⌘Enter | Commit (after Fixup… and Squash Into…: Commit and Rebase…) |
 | Commit dialog | ⌥⌘K | Commit and Push |
 | Commit dialog | Esc or a click outside | Cancel; the message is kept for next time |
 | Push dialog | Enter, ⌘Enter | Push |

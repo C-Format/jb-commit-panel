@@ -1,7 +1,7 @@
 // Commit Changes dialog (an editor tab), laid out like the JetBrains one: files with checkboxes and the
 // commit message on the left, Git options on the right, the diff below, Cancel / Commit at the bottom.
 // When the tab is too short for that, the diff moves to the right of everything else.
-import type { DialogPrefs, DiffMode, FileKind, StateMessage, ToWebview } from '../src/shared/protocol';
+import type { DialogPrefs, DiffMode, FileKind, FixupTarget, StateMessage, ToWebview } from '../src/shared/protocol';
 import { ChangesTree } from './changesTree';
 import { DiffPane } from './diffPane';
 import { $, dragHandle, esc, icon, post, primaryMod, tb } from './dom';
@@ -41,6 +41,8 @@ export function startDialog(): void {
   let pendingInclusion: { paths: string[] | null } | null = null;
   /** Opened with ⌥⌘K: "Commit and Push…" is the default button. */
   let pushDefault = false;
+  /** Fixup… / Squash Into… from the Log: Commit and Rebase… instead of Commit and Push…, no Amend. */
+  let fixup: FixupTarget | null = null;
   let amend = false;
   let amendFilledWith: string | null = null;
   let busy = false;
@@ -286,14 +288,32 @@ export function startDialog(): void {
   // ---------------------------------------------------------------- commit
 
   function syncCommitButtons(): void {
-    $('commitBtn').textContent = pushDefault ? 'Commit and Push…' : 'Commit';
-    $('commitBtn').title = `${pushDefault ? 'Commit and Push' : 'Commit'} (⌘⏎)`;
-    $('altCommit').innerHTML = pushDefault
-      ? 'Commit'
-      : 'Commit and Push…<span class="kbd">⌥⌘K</span>';
+    const push = pushDefault && !fixup;
+    // A fixup / squash commit is squashed in right away (⌘⏎); plain Commit in Commit ∨ leaves it for later.
+    $('commitBtn').textContent = fixup ? 'Commit and Rebase…' : push ? 'Commit and Push…' : 'Commit';
+    $('commitBtn').title = fixup
+      ? `Commit, then rebase interactively with it ${fixup.kind === 'fixup' ? 'fixed up' : 'squashed'} into ${fixup.hash.slice(0, 8)} (⌘⏎)`
+      : `${push ? 'Commit and Push' : 'Commit'} (⌘⏎)`;
+    $('altCommit').innerHTML = fixup || push ? 'Commit' : 'Commit and Push…<span class="kbd">⌥⌘K</span>';
+    $('altCommit').title = fixup ? `Commit "${fixup.kind}! …" and leave the rebase for later` : '';
+    $('amendOpt').classList.toggle('disabled', !!fixup);
+    $('amendOpt').title = fixup ? `Not for a ${fixup.kind} commit` : '';
+    if (fixup && amend) setAmend(false);
   }
 
-  function doCommit(push: boolean): void {
+  /** The main button and ⌘⏎: Commit, Commit and Push… (opened for a push) or Commit and Rebase… (Fixup…). */
+  function mainCommit(): void {
+    if (fixup) doCommit(false, true);
+    else doCommit(pushDefault);
+  }
+
+  /** The other action of Commit ∨: Commit and Push…, or plain Commit when the main button pushes or rebases. */
+  function altCommit(): void {
+    if (fixup) doCommit(false);
+    else doCommit(!pushDefault);
+  }
+
+  function doCommit(push: boolean, rebase = false): void {
     closeMenu();
     if (busy || !state) return;
     const message = msgEl.value;
@@ -308,7 +328,10 @@ export function startDialog(): void {
       return;
     }
     saveDraft();
-    post({ type: 'commit', message, amend, paths, push, signOff: ui.signOff, author: authorEl.value.trim() || undefined });
+    post({
+      type: 'commit', message, amend, paths, push: push && !fixup, rebase: rebase && !!fixup,
+      signOff: ui.signOff, author: authorEl.value.trim() || undefined,
+    });
   }
 
   function cancel(): void {
@@ -339,7 +362,9 @@ export function startDialog(): void {
     });
   }
 
-  onToggle($('amendOpt'), () => setAmend(!amend));
+  onToggle($('amendOpt'), () => {
+    if (!fixup) setAmend(!amend);
+  });
   onToggle($('signOpt'), () => {
     ui.signOff = !ui.signOff;
     persistPrefs();
@@ -349,7 +374,7 @@ export function startDialog(): void {
   msgEl.addEventListener('input', saveDraft);
   authorEl.addEventListener('input', saveDraft);
 
-  $('commitBtn').addEventListener('click', () => doCommit(pushDefault));
+  $('commitBtn').addEventListener('click', mainCommit);
   $('cancelBtn').addEventListener('click', cancel);
 
   // "Commit ∨" drop-down with the other action.
@@ -367,7 +392,7 @@ export function startDialog(): void {
     if (menuEl.hidden) openMenu();
     else closeMenu();
   });
-  $('altCommit').addEventListener('click', () => doCommit(!pushDefault));
+  $('altCommit').addEventListener('click', altCommit);
   document.addEventListener('mousedown', (e) => {
     const t = e.target as Node;
     if (!menuEl.hidden && !menuEl.contains(t) && !$('commitMore').contains(t)) closeMenu();
@@ -404,11 +429,13 @@ export function startDialog(): void {
       }
     } else if (primaryMod(e) && e.key === 'Enter') {
       e.preventDefault();
-      doCommit(pushDefault);
+      mainCommit();
     } else if (primaryMod(e) && e.altKey && e.code === 'KeyK') {
+      // Commit and Push…; for a fixup Commit and Rebase… (nothing to push before the rebase).
       e.preventDefault();
       e.stopPropagation();
-      doCommit(true);
+      if (fixup) doCommit(false, true);
+      else doCommit(true);
     } else if (primaryMod(e) && e.shiftKey && e.code === 'KeyK') {
       // ⇧⌘K (Push…) waits until the commit dialog is closed, as over a JetBrains modal dialog.
       e.preventDefault();
@@ -463,6 +490,7 @@ export function startDialog(): void {
       case 'dialogInit':
         applyPrefs(m.prefs);
         pushDefault = m.push;
+        fixup = m.fixup ?? null;
         msgEl.value = m.message;
         authorEl.value = m.author;
         syncCommitButtons();
@@ -473,6 +501,11 @@ export function startDialog(): void {
         break;
       case 'include':
         pushDefault = m.push;
+        fixup = m.fixup ?? null;
+        if (m.message !== undefined) {
+          msgEl.value = m.message;
+          amendFilledWith = null;
+        }
         syncCommitButtons();
         applyInclusion(m.included);
         focusMessage();

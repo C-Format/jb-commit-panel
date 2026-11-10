@@ -263,12 +263,21 @@ export interface PushPrefs {
   topShare?: number;
 }
 
+/** Fixup… / Squash Into… from the Log: the commit dialog makes a "fixup! …" / "squash! …" commit for it. */
+export interface FixupTarget {
+  kind: 'fixup' | 'squash';
+  hash: string;
+  subject: string;
+}
+
 export interface CommitRequest {
   type: 'commit';
   message: string;
   amend: boolean;
   paths: string[];
   push: boolean;
+  /** Commit and Rebase… (a fixup / squash commit): then the interactive rebase that squashes it in. */
+  rebase?: boolean;
   signOff?: boolean;
   author?: string;
 }
@@ -285,9 +294,14 @@ export type ToWebview =
   | { type: 'committed' }
   /** Focus the commit message; with `include`, check exactly these files first (non-modal "Commit File…"). */
   | { type: 'focusMessage'; include?: string[] }
-  // Commit dialog. `included: null` means the default: everything in Changes.
-  | { type: 'dialogInit'; included: string[] | null; push: boolean; message: string; author: string; prefs: DialogPrefs }
-  | { type: 'include'; included: string[] | null; push: boolean }
+  // Commit dialog. `included: null` means the default: everything in Changes. With `fixup` it makes a
+  // fixup / squash commit (Commit and Rebase… instead of Commit and Push…, no Amend, no draft).
+  | {
+    type: 'dialogInit'; included: string[] | null; push: boolean; message: string; author: string; prefs: DialogPrefs;
+    fixup: FixupTarget | null;
+  }
+  /** The open dialog gets other files to check; `message` comes when it switches to or from a fixup. */
+  | { type: 'include'; included: string[] | null; push: boolean; fixup: FixupTarget | null; message?: string }
   | { type: 'setMessage'; message: string }
   // Log tab of the panel
   | { type: 'logRefs'; refs: RefsInfo }
@@ -335,8 +349,9 @@ export type ToWebview =
   }
   // Edit Commit Message dialog
   | { type: 'messageInit'; hint: string; message: string }
-  // Interactive Rebase dialog: commits newest first (like the Log), `from` selected at first.
-  | { type: 'rebaseInit'; commits: RebaseCommit[]; from: string };
+  // Interactive Rebase dialog: commits newest first (like the Log), `from` selected at first; `steps`
+  // (oldest first) is the plan to start from instead of picking everything, e.g. after autosquash.
+  | { type: 'rebaseInit'; commits: RebaseCommit[]; from: string; steps?: RebaseStep[] };
 
 export type FromWebview =
   | { type: 'ready' }

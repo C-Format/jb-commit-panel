@@ -93,8 +93,11 @@ export class MessageDialog extends AskWindow<{ hint: string; message: string }, 
   }
 }
 
-/** Interactive Rebase: the commits from the selected one up to HEAD, what to do with each, their order. */
-export class RebaseDialog extends AskWindow<{ commits: RebaseCommit[]; from: string }, RebaseStep[]> {
+/**
+ * Interactive Rebase: the commits from the selected one up to HEAD, what to do with each, their order;
+ * `steps` (oldest first) is the plan it starts from (autosquash), otherwise everything is picked.
+ */
+export class RebaseDialog extends AskWindow<{ commits: RebaseCommit[]; from: string; steps?: RebaseStep[] }, RebaseStep[]> {
   static readonly viewType = 'jbCommitPanel.rebaseDialog';
 
   constructor(host: DialogHost) {
@@ -104,7 +107,7 @@ export class RebaseDialog extends AskWindow<{ commits: RebaseCommit[]; from: str
       kind: 'rebase',
       sizeKey: 'jbCommitPanel.rebaseDialogSize',
       size: { width: 900, height: 600 },
-      init: (q) => ({ type: 'rebaseInit', commits: q.commits, from: q.from }),
+      init: (q) => ({ type: 'rebaseInit', commits: q.commits, from: q.from, steps: q.steps }),
       answer: (m) => (m.type === 'rebaseStart' ? m.steps : undefined),
     });
   }

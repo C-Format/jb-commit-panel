@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.13.0
+
+- Log, commits: **Fixup…** and **Squash Into…**. The Commit Changes dialog opens with "fixup! <subject>" / "squash! <subject>"; **Commit and Rebase…** (⌘Enter) commits and opens Interactive Rebase with the new commit already in place, so the changes go into the old commit; plain **Commit** is in the Commit ∨ menu.
+- Interactive Rebase puts "fixup! …" / "squash! …" commits in place by itself when git's `rebase.autoSquash` is on.
+- Squashed messages leave out "fixup! …" / "squash! …" subject lines and repeated messages.
+
 ## 0.12.0
 
 - Log: select several commits (Shift-click, ⌘-click, Shift+↑ ↓, ⌘A). The files pane shows their changes together, the details pane each commit, and Show Diff opens those changes together.

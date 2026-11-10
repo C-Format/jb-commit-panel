@@ -231,6 +231,27 @@ exports.run = async () => {
     await vscode.commands.executeCommand('jbCommitPanel.log.revertCommits', { hash: p2, hashes: [p2, p13], merge: false });
     check('Revert Commits reverts each of them, newest first', subjects(2).join() === 'Revert "s1 and s3",Revert "s2"'
       && !['s1.txt', 's2.txt', 's3.txt'].some((f) => fs.existsSync(path.join(ws, f))), subjects(4));
+
+    // Fixup… on an older commit, then Commit and Rebase…: the change ends up in that commit.
+    const fxBase = commitFile('fx1.txt', 'fx base');
+    const fxOther = commitFile('fx2.txt', 'fx other');
+    fs.writeFileSync(path.join(ws, 'fx1.txt'), 'fx1 fixed\n');
+    await sleep(1500); // for the watcher
+    await vscode.commands.executeCommand('jbCommitPanel.log.fixup', { hash: fxBase });
+    await sleep(2000);
+    check('Fixup… opens the commit dialog', dialogTabs().length === 1, labels());
+    pending = vscode.commands.executeCommand('jbCommitPanel.commitDialog.commit', { message: 'fixup! fx base', paths: ['fx1.txt'], rebase: true });
+    await sleep(2500);
+    const fixupHash = git('rev-parse', 'HEAD').trim();
+    const fixupRebaseTab = dialogTab('Interactive Rebase from');
+    check('…its Commit and Rebase… commits "fixup! <subject>", then opens Interactive Rebase', subjects(1)[0] === 'fixup! fx base'
+      && fixupRebaseTab && (!modal || !fixupRebaseTab.startsWith('1:')) && dialogTabs().length === 0, [subjects(3), labels()]);
+    await vscode.commands.executeCommand('jbCommitPanel.rebaseDialog.start', [
+      { hash: fxBase, action: 'pick' }, { hash: fixupHash, action: 'fixup' }, { hash: fxOther, action: 'pick' },
+    ]);
+    await pending;
+    check('…and the rebase puts the change into the old commit', subjects(2).join() === 'fx other,fx base'
+      && git('show', 'HEAD~1:fx1.txt') === 'fx1 fixed\n', subjects(3));
   } catch (e) {
     check('no exceptions', false, String(e?.stack ?? e));
   } finally {

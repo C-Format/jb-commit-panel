@@ -335,6 +335,29 @@ ${o.script ? `window.addEventListener('load', () => setTimeout(() => { ${o.scrip
     init: { type: 'messageInit', hint: `${commits[2].hash.slice(0, 8)}  ${commits[2].subject}`, message: `${commits[2].subject}\n\nТело сообщения.` },
   });
   page('rebase', { view: 'rebase', init: { type: 'rebaseInit', commits: rebaseCommits, from: rebaseCommits[4].hash } });
+  // Commit and Rebase… after Fixup…: a fixup! and a squash! commit on top, the plan puts them in place.
+  const [rb2, rm1, rf2, rf1, rc1] = rebaseCommits;
+  const fixupCommit = { ...mk('x1', [rb2.hash.slice(0, 2)], `fixup! ${rf2.subject}`, 0), message: `fixup! ${rf2.subject}`, pushed: false };
+  const squashCommit = { ...mk('y1', ['x1'], `squash! ${rc1.subject}`, 0), message: `squash! ${rc1.subject}\n\nДобавка к сообщению.`, pushed: false };
+  page('rebase-plan', {
+    view: 'rebase',
+    init: {
+      type: 'rebaseInit', commits: [squashCommit, fixupCommit, ...rebaseCommits], from: fixupCommit.hash,
+      steps: [
+        { hash: rc1.hash, action: 'pick' }, { hash: squashCommit.hash, action: 'squash' }, { hash: rf1.hash, action: 'pick' },
+        { hash: rf2.hash, action: 'pick' }, { hash: fixupCommit.hash, action: 'fixup' }, { hash: rm1.hash, action: 'pick' },
+        { hash: rb2.hash, action: 'pick' },
+      ],
+    },
+  });
+  page('dialog-fixup', {
+    view: 'dialog',
+    init: {
+      type: 'dialogInit', included: null, push: false, message: `fixup! ${commits[2].subject}`, author: '', prefs: {},
+      fixup: { kind: 'fixup', hash: commits[2].hash, subject: commits[2].subject },
+    },
+    script: `document.getElementById('commitMore').click();`,
+  });
   console.log(JSON.stringify({ outDir, palette, sampleIcon: files[2].icon, folder }, null, 1));
 }
 

@@ -2,6 +2,7 @@
 // the selected one up to HEAD, newest first like the Log; what to do with each (pick, reword, squash,
 // fixup, drop) and their order; below, the message of a reworded or squashed commit; Start Rebasing.
 // Squash and fixup go into the nearest older commit that is kept (the row below).
+import { squashMessage } from '../src/shared/messages';
 import type { RebaseAction, RebaseCommit, RebaseStep, ToWebview } from '../src/shared/protocol';
 import { $, attr, dateTime, esc, icon, post, primaryMod, tb } from './dom';
 
@@ -84,7 +85,7 @@ export function startRebaseDialog(): void {
     const squashed = group.filter((m) => m.action === 'squash');
     if (squashed.length) {
       const key = squashKey(group);
-      const text = target.squash?.key === key ? target.squash.text : [own, ...squashed.map((m) => m.commit.message)].join('\n\n');
+      const text = target.squash?.key === key ? target.squash.text : squashMessage([own, ...squashed.map((m) => m.commit.message)]);
       return { message: text, changed: true };
     }
     return { message: own, changed: own !== target.commit.message };
@@ -326,7 +327,7 @@ export function startRebaseDialog(): void {
     const m = e.data;
     if (m.type !== 'rebaseInit') return;
     initial = m.commits;
-    items = initial.map((commit) => ({ commit, action: 'pick' }));
+    items = itemsFrom(initial, m.steps);
     const from = items.find((it) => it.commit.hash === m.from) ?? items[items.length - 1];
     selection = new Set(from ? [from.commit.hash] : []);
     lead = anchor = from?.commit.hash;
@@ -336,4 +337,13 @@ export function startRebaseDialog(): void {
   });
 
   post({ type: 'ready' });
+}
+
+/** Rows newest first: everything picked, or in the order and with the actions of a plan (oldest first). */
+function itemsFrom(commits: RebaseCommit[], steps: RebaseStep[] | undefined): Item[] {
+  const byHash = new Map(commits.map((c) => [c.hash, c]));
+  const planned = steps?.map((s) => ({ commit: byHash.get(s.hash)!, action: s.action })) ?? [];
+  const complete = planned.length === commits.length && planned.every((it) => it.commit)
+    && new Set(planned.map((it) => it.commit.hash)).size === commits.length;
+  return complete ? planned.reverse() : commits.map((commit) => ({ commit, action: 'pick' as RebaseAction }));
 }

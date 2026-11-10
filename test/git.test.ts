@@ -5,7 +5,10 @@ import { execFileSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { combineChanges, filesWithConflictMarkers, Git, type LogQuery, parseStatus, rebaseTodo, squashSteps } from '../src/git';
+import {
+  autosquashSteps, combineChanges, filesWithConflictMarkers, Git, type LogQuery, parseStatus, rebaseTodo, squashSteps,
+} from '../src/git';
+import { squashMessage } from '../src/shared/messages';
 import type { FileEntry } from '../src/shared/protocol';
 
 const git = new Git('git');
@@ -496,6 +499,18 @@ async function severalCommits(): Promise<void> {
     r1: { parent: 'p', rev: 'c2' }, // moved, then deleted
     x: { parent: 'p', rev: 'c2' }, // deleted, then back
   });
+  // Autosquash, like git: after the commit with that subject (or hash, or a subject it starts),
+  // after its earlier fixups; repeated prefixes point at the first commit; no target: stays.
+  const auto = autosquashSteps([
+    { hash: 'a1', subject: 'Add feature' }, { hash: 'b2', subject: 'Other' }, { hash: 'c3', subject: 'fixup! Add feature' },
+    { hash: 'd4d4d4d4', subject: 'Third' }, { hash: 'e5', subject: 'squash! Other' }, { hash: 'f6', subject: 'fixup! fixup! Add feature' },
+    { hash: 'a7', subject: 'fixup! d4d4' }, { hash: 'b8', subject: 'squash! Nothing like it' }, { hash: 'c9', subject: 'fixup! Thi' },
+  ]);
+  assert.deepEqual(auto.map((st) => `${st.action} ${st.hash}`),
+    ['pick a1', 'fixup c3', 'fixup f6', 'pick b2', 'squash e5', 'pick d4d4d4d4', 'fixup a7', 'fixup c9', 'pick b8']);
+  assert.equal(squashMessage(['Add feature\n\nbody', 'squash! Add feature\n\nmore', 'fixup! Add feature', 'Add feature\n\nbody', 'Other']),
+    'Add feature\n\nbody\n\nmore\n\nOther', 'autosquash subjects out, repeats once');
+
   assert.deepEqual(squashSteps(['A', 'B', 'C', 'D', 'E'], new Set(['E', 'B', 'D']), 'B+D+E'), [
     { hash: 'A', action: 'pick' }, { hash: 'B', action: 'pick', message: 'B+D+E' },
     { hash: 'D', action: 'fixup' }, { hash: 'E', action: 'fixup' }, { hash: 'C', action: 'pick' },
@@ -580,6 +595,24 @@ async function severalCommits(): Promise<void> {
     assert.deepEqual(subjects().slice(0, 3), ['l4', 'l2 and l5', 'delete gone, change moved']);
     assert.equal(m('log', '-1', '--format=%B', 'HEAD~1').trim(), 'l2 and l5\n\nsquashed');
     assert.deepEqual(m('show', '--name-only', '--format=', 'HEAD~1').trim().split('\n'), ['l2.txt', 'l5.txt']);
+
+    // Fixup… then Commit and Rebase…: the fixup! commit goes under its target and into it.
+    write(repo, 'l2.txt', 'l2 fixed\n');
+    const fixupHash = commit({}, 'fixup! l2 and l5');
+    const fromTarget = (await git.historyFrom(repo, m('rev-parse', 'HEAD~2').trim()))!;
+    const plan = autosquashSteps(fromTarget.commits);
+    assert.deepEqual(plan.map((st) => `${st.action} ${fromTarget.commits.find((c) => c.hash === st.hash)!.subject}`),
+      ['pick l2 and l5', 'fixup fixup! l2 and l5', 'pick l4']);
+    assert.equal(plan[1].hash, fixupHash);
+    await git.rewriteHistory(repo, gitDir, fromTarget.base, plan);
+    assert.deepEqual(subjects().slice(0, 3), ['l4', 'l2 and l5', 'delete gone, change moved']);
+    assert.equal(m('show', 'HEAD~1:l2.txt'), 'l2 fixed\n', 'the change is in the old commit now');
+    assert.equal(m('log', '-1', '--format=%B', 'HEAD~1').trim(), 'l2 and l5\n\nsquashed', 'its message stays');
+    assert.equal(await git.autosquashByDefault(repo), false);
+    m('config', 'rebase.autoSquash', 'true');
+    assert.equal(await git.autosquashByDefault(repo), true);
+    assert.equal(await git.isInHead(repo, k3), true);
+    assert.equal(await git.isInHead(repo, m('rev-parse', 'pick').trim()), false);
 
     // Several commits as one patch file, oldest first.
     const patch = (await git.formatPatch(repo, [k2, k4])).toString();

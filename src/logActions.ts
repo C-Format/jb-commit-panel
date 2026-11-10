@@ -6,8 +6,11 @@
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
-import { filesWithConflictMarkers, squashSteps, type Git, type HistoryRange, type OperationState, type RebaseStep } from './git';
+import {
+  autosquashSteps, filesWithConflictMarkers, squashSteps, type Git, type HistoryRange, type OperationState, type RebaseStep,
+} from './git';
 import type { Repository } from './gitApi';
+import { squashMessage } from './shared/messages';
 import { errorText, firstLine } from './util';
 
 export type BranchKind = 'head' | 'local' | 'remote';
@@ -49,8 +52,11 @@ export interface ActionsHost {
   showLocalChanges(): Promise<void>;
   /** The Edit Commit Message dialog (or Squash Commits): the new message, or undefined when cancelled. */
   editMessage(hint: string, message: string, title?: string): Promise<string | undefined>;
-  /** The Interactive Rebase dialog: the todo (oldest first), or undefined when cancelled. */
-  chooseRebase(title: string, range: HistoryRange, from: string): Promise<RebaseStep[] | undefined>;
+  /**
+   * The Interactive Rebase dialog, starting from `plan` (oldest first; none: pick everything): the
+   * todo (oldest first), or undefined when cancelled.
+   */
+  chooseRebase(title: string, range: HistoryRange, from: string, plan?: RebaseStep[]): Promise<RebaseStep[] | undefined>;
 }
 
 const OPERATION_NAMES: Record<OperationState['kind'], string> = {
@@ -414,12 +420,22 @@ export class LogActions {
       range.commits.map((x) => ({ hash: x.hash, action: x.hash === hash ? 'drop' : 'pick' }))), `Dropped ${hash.slice(0, 8)}`);
   }
 
-  /** Interactively Rebase from Here…: the dialog, then the rebase it asks for. */
-  async interactiveRebase(c: CommitTarget): Promise<void> {
+  /**
+   * Interactively Rebase from Here…: the dialog, then the rebase it asks for. fixup! / squash! commits
+   * start in place with `autosquash` (Commit and Rebase… after Fixup…), or when `rebase.autoSquash`
+   * is on, like git does.
+   */
+  async interactiveRebase(c: CommitTarget, opts: { autosquash?: boolean } = {}): Promise<void> {
     const prepared = await this.prepareEdit(c, 'rebase from it', true);
     if (!prepared) return;
     const { hash, range, gitDir } = prepared;
-    const steps = await this.host.chooseRebase(`Interactive Rebase from ${hash.slice(0, 8)}`, range, hash);
+    const root = this.host.root();
+    const autosquash = opts.autosquash ?? (!!root && await this.host.git().autosquashByDefault(root));
+    const plan = autosquash ? autosquashSteps(range.commits) : undefined;
+    const arranged = plan?.some((s, i) => s.action !== 'pick' || s.hash !== range.commits[i].hash);
+    // After Commit and Rebase… the new fixup commit (the last one) is the one to look at.
+    const from = opts.autosquash ? range.commits[range.commits.length - 1].hash : hash;
+    const steps = await this.host.chooseRebase(`Interactive Rebase from ${hash.slice(0, 8)}`, range, from, arranged ? plan : undefined);
     if (!steps) return;
     const known = range.commits.map((x) => x.hash);
     if (steps.length !== known.length || !known.every((h) => steps.some((s) => s.hash === h))) {
@@ -469,7 +485,7 @@ export class LogActions {
     const squashed = range.commits.filter((x) => chosen.has(x.hash)); // oldest first
     if (range.pushed.length && !(await confirmRewrite(range.pushed.length, 'Squashing'))) return;
     const hint = `${squashed.length} commits: ${squashed.slice(0, 6).map((x) => short(x.hash)).join(', ')}${squashed.length > 6 ? ', …' : ''}`;
-    const combined = squashed.map((x) => range.messages[x.hash] ?? x.subject).join('\n\n');
+    const combined = squashMessage(squashed.map((x) => range.messages[x.hash] ?? x.subject));
     const message = await this.host.editMessage(hint, combined, 'Squash Commits');
     if (message === undefined || !message.trim()) return;
     const steps = squashSteps(range.commits.map((x) => x.hash), chosen, message);

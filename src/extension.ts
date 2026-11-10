@@ -50,6 +50,7 @@ export function activate(ctx: vscode.ExtensionContext): void {
     // OK / Start / Push of the open dialogs, without their webviews (smoke test); not in package.json.
     cmd('jbCommitPanel.pushDialog.push', (o?: { force?: boolean; tags?: PushTags }) => view.pushDialog.pushOpen(o)),
     cmd('jbCommitPanel.messageDialog.ok', (message: string) => view.messageDialog.answer(message)),
+    cmd('jbCommitPanel.commitDialog.commit', (req: { message: string; paths: string[]; rebase?: boolean }) => view.commitOpenDialog(req)),
     cmd('jbCommitPanel.rebaseDialog.start', (steps: RebaseStep[]) => view.rebaseDialog.answer(steps)),
 
     // A rebase, merge, cherry-pick or revert that stopped: the bar above Local Changes and the palette.
@@ -72,6 +73,8 @@ export function activate(ctx: vscode.ExtensionContext): void {
     cmd('jbCommitPanel.log.revertCommits', (c: CommitTarget) => view.actions.revert(c)),
     cmd('jbCommitPanel.log.undoCommit', (c: CommitTarget) => view.actions.undoCommit(c)),
     cmd('jbCommitPanel.log.editMessage', (c: CommitTarget) => view.actions.editMessage(c)),
+    cmd('jbCommitPanel.log.fixup', (c: CommitTarget) => view.fixupInto(c, 'fixup')),
+    cmd('jbCommitPanel.log.squashInto', (c: CommitTarget) => view.fixupInto(c, 'squash')),
     cmd('jbCommitPanel.log.dropCommit', (c: CommitTarget) => view.actions.dropCommit(c)),
     cmd('jbCommitPanel.log.dropCommits', (c: CommitTarget) => view.actions.dropCommits(c)),
     cmd('jbCommitPanel.log.squashCommits', (c: CommitTarget) => view.actions.squashCommits(c)),

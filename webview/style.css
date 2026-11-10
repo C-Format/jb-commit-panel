@@ -232,6 +232,7 @@ img.icon { object-fit: contain; }
 .commit-options { display: flex; align-items: center; gap: 8px; min-height: 20px; }
 .opt { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; user-select: none; }
 .opt:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 2px; border-radius: 2px; }
+.opt.disabled { opacity: 0.5; cursor: default; }
 .branch { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); overflow: hidden; white-space: nowrap; }
 .branch .codicon { font-size: 14px; }
 .merging {
