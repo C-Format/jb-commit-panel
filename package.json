@@ -2,7 +2,7 @@
   "name": "jb-commit-panel",
   "displayName": "JB Commit Panel",
   "description": "JetBrains-style Local Changes panel: changes list and diff preview side by side in the bottom panel, commits through the Commit Changes dialog.",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "publisher": "DrFormat",
   "private": true,
   "license": "UNLICENSED",
@@ -39,6 +39,12 @@
         "displayName": "Commit Changes",
         "selector": [{ "filenamePattern": "*.jbcp-commit-dialog" }],
         "priority": "option"
+      },
+      {
+        "viewType": "jbCommitPanel.diffWindow",
+        "displayName": "Commit Diff",
+        "selector": [{ "filenamePattern": "*.jbcp-diff-window" }],
+        "priority": "option"
       }
     ],
     "configuration": {
@@ -64,7 +70,9 @@
       { "command": "jbCommitPanel.ctx.addToVcs", "title": "Add to VCS" },
       { "command": "jbCommitPanel.ctx.copyPath", "title": "Copy Relative Path" },
       { "command": "jbCommitPanel.ctx.copyAbsolutePath", "title": "Copy Absolute Path" },
-      { "command": "jbCommitPanel.ctx.reveal", "title": "Reveal in Finder / Explorer" }
+      { "command": "jbCommitPanel.ctx.reveal", "title": "Reveal in Finder / Explorer" },
+      { "command": "jbCommitPanel.log.copyHash", "title": "Copy Revision Number" },
+      { "command": "jbCommitPanel.log.showDiff", "title": "Show Diff" }
     ],
     "menus": {
       "commandPalette": [
@@ -77,7 +85,9 @@
         { "command": "jbCommitPanel.ctx.addToVcs", "when": "false" },
         { "command": "jbCommitPanel.ctx.copyPath", "when": "false" },
         { "command": "jbCommitPanel.ctx.copyAbsolutePath", "when": "false" },
-        { "command": "jbCommitPanel.ctx.reveal", "when": "false" }
+        { "command": "jbCommitPanel.ctx.reveal", "when": "false" },
+        { "command": "jbCommitPanel.log.copyHash", "when": "false" },
+        { "command": "jbCommitPanel.log.showDiff", "when": "false" }
       ],
       "view/title": [
         { "command": "jbCommitPanel.refresh", "when": "view == jbCommitPanel.localChanges", "group": "navigation" },
@@ -94,7 +104,9 @@
         { "command": "jbCommitPanel.ctx.copyAbsolutePath", "when": "webviewId =~ /^jbCommitPanel\\.(localChanges|commitDialog)$/ && webviewSection == 'file'", "group": "3_copy@2" },
         { "command": "jbCommitPanel.ctx.reveal", "when": "webviewId =~ /^jbCommitPanel\\.(localChanges|commitDialog)$/ && webviewSection == 'file'", "group": "3_copy@3" },
         { "command": "jbCommitPanel.ctx.addToVcs", "when": "webviewId =~ /^jbCommitPanel\\.(localChanges|commitDialog)$/ && webviewSection =~ /^(file|node)$/ && group == 'unversioned'", "group": "4_add@1" },
-        { "command": "jbCommitPanel.refresh", "when": "webviewId =~ /^jbCommitPanel\\.(localChanges|commitDialog)$/ && webviewSection =~ /^(tree|file|node)$/", "group": "5_refresh@1" }
+        { "command": "jbCommitPanel.refresh", "when": "webviewId =~ /^jbCommitPanel\\.(localChanges|commitDialog)$/ && webviewSection =~ /^(tree|file|node)$/", "group": "5_refresh@1" },
+        { "command": "jbCommitPanel.log.copyHash", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection == 'commit'", "group": "1_copy@1" },
+        { "command": "jbCommitPanel.log.showDiff", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection == 'commit'", "group": "2_diff@1" }
       ]
     }
   },
@@ -102,7 +114,7 @@
     "build": "node esbuild.mjs",
     "watch": "node esbuild.mjs --watch",
     "typecheck": "tsc --noEmit -p . && tsc --noEmit -p webview",
-    "test": "esbuild test/git.test.ts --bundle --platform=node --format=cjs --outfile=out/git.test.js --log-level=warning && node out/git.test.js",
+    "test": "esbuild test/git.test.ts test/graph.test.ts --bundle --platform=node --format=cjs --outdir=out --log-level=warning && node out/git.test.js && node out/graph.test.js",
     "preview": "esbuild test/preview.ts --bundle --platform=node --format=cjs --main-fields=module,main --alias:vscode=./test/vscode-stub.ts --outfile=out/preview.js --log-level=warning && node out/preview.js",
     "test:webview": "node esbuild.mjs && npm run preview -- out/preview > /dev/null && node test/webview.check.mjs out/preview",
     "test:vscode": "node esbuild.mjs && node test/vscode.run.mjs",

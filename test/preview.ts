@@ -123,13 +123,56 @@ async function main() {
   const vars = Object.entries<string>(theme.colors ?? {})
     .map(([k, v]) => `--vscode-${k.replace(/\./g, '-')}: ${v};`).join('\n');
 
+  // A history with an unmerged branch, a merged one, a tag and remote branches.
+  const subjects = [
+    'Вход приложения тенанта на странице ТП (forgevis/tenantapp#12)',
+    'Ключи доступа в приложении тенанта (authkit#2): AuthKit 0.5.0 и настройки приложения',
+    "Merge branch 'feature/ref' into master",
+    'Фильтры камер, счётчик объектов, переадресации узлов и выключенная камера',
+    'Доступ тенанта (backend#26, #32): нет строк объектов — нет объектов, как правило',
+    'Вопросы об узлах, мёртвый код и копии (backend#29, #30, #33, #34)',
+    'Длительность сегмента — из ответа узла (forgevis/forgevis#237): ARCHIVE_SEGMENT',
+    'Люди тенанта в журнале действий (backend#25): приглашение и изменение роли',
+    'forgevis-authkit 0.4.0: ключи входа у нескольких видов аккаунтов',
+    'Камеры объекта и кадр из RTSP — в объект добавляются камеры, которые уже есть',
+    'История авторизаций, сессии пользователей и лимит сессий (authkit#1)',
+    'Живое видео узла ForgeVis 0.5.2 и новее — по адресу LL-HLS media_0.ll.m3u8',
+  ];
+  const t0 = Date.parse('2026-11-04T10:38:00+04:00') / 1000;
+  const mk = (hash: string, parents: string[], subject: string, i: number, refs: string[] = [], author = 'Borodachev') =>
+    ({ hash: hash.padEnd(40, '0'), parents: parents.map((p) => p.padEnd(40, '0')), author, email: 'dev@example.com', time: t0 - i * 61000, refs, subject });
+  const commits = [
+    mk('a1', ['b2'], 'Лог: граф коммитов и ветки во вкладке Log', 0, ['feature/log', 'origin/feature/log']),
+    mk('b1', ['b2'], subjects[0], 1, ['HEAD -> master', 'origin/master']),
+    mk('b2', ['m1'], subjects[1], 2),
+    mk('m1', ['c1', 'f2'], subjects[2], 3),
+    mk('f2', ['f1'], subjects[3], 4, [], 'Other Dev'),
+    mk('f1', ['c1'], subjects[4], 5, [], 'Other Dev'),
+    mk('c1', ['c2'], subjects[5], 6, ['tag: v0.3.0']),
+    ...subjects.slice(6).map((s, k) => mk(`c${k + 2}`, [`c${k + 3}`], s, 7 + k)),
+    ...Array.from({ length: 30 }, (_, k) => mk(`d${k}`, k === 29 ? [] : [`d${k + 1}`], `Старый коммит №${30 - k}`, 20 + k)),
+  ];
+  // link the c-chain to the d-chain
+  commits[commits.length - 31].parents = ['d0'.padEnd(40, '0')];
+  const log = {
+    refs: {
+      head: { branch: 'master', hash: commits[1].hash },
+      local: [{ name: 'master', hash: commits[1].hash }, { name: 'feature/log', hash: commits[0].hash }],
+      remote: [{ name: 'origin/master', hash: commits[1].hash }, { name: 'origin/feature/log', hash: commits[0].hash }],
+      tags: [{ name: 'v0.3.0', hash: commits[6].hash }],
+    },
+    commits,
+    featureLog: commits.filter((c) => c.hash !== commits[1].hash).map((c) => c.hash),
+    files: files.filter((f) => f.group === 'changes'),
+  };
+
   interface PageOptions {
-    view?: 'panel' | 'dialog';
+    view?: 'panel' | 'dialog' | 'diff';
     /** Panel: JetBrains' non-modal commit interface (form and checkboxes in the panel). */
     nonModal?: boolean;
     /** Panel: persisted webview state. */
     ui?: object;
-    /** Dialog: the dialogInit message. */
+    /** Dialog / diff window: the dialogInit / diffInit message. */
     init?: object;
     /** Runs 400 ms after the page loaded, e.g. to open a menu before the screenshot. */
     script?: string;
@@ -149,6 +192,7 @@ const PALETTE = ${JSON.stringify(palette)};
 const UI = ${JSON.stringify(o.ui ?? {})};
 const INIT = ${JSON.stringify(o.init ?? null)};
 const DIFF = ${JSON.stringify(diff(0, ''))};
+const LOG = ${JSON.stringify(log)};
 window.__sent = [];
 window.acquireVsCodeApi = () => ({
   getState: () => UI,
@@ -162,6 +206,19 @@ window.acquireVsCodeApi = () => ({
       window.postMessage(STATE, '*');
     }
     if (m.type === 'requestDiff') window.postMessage({ ...DIFF, requestId: m.requestId, path: m.path, origLabel: '3e4bc481  ' + m.path }, '*');
+    if (m.type === 'logRefsRequest') window.postMessage({ type: 'logRefs', refs: LOG.refs }, '*');
+    if (m.type === 'logLoad') {
+      const all = m.filter.branch === 'feature/log' ? LOG.commits.filter((c) => LOG.featureLog.includes(c.hash)) : LOG.commits;
+      const commits = all.slice(m.skip, m.skip + m.count);
+      window.postMessage({ type: 'logCommits', requestId: m.requestId, skip: m.skip, commits, hasMore: m.skip + m.count < all.length }, '*');
+    }
+    if (m.type === 'logSelect') {
+      const c = LOG.commits.find((x) => x.hash === m.hash);
+      window.postMessage({ type: 'logDetails', hash: m.hash, files: LOG.files, iconCss: '', folderIcon: STATE.folderIcon, folderOpenIcon: STATE.folderOpenIcon,
+        details: { hash: c.hash, parents: c.parents, author: c.author, email: c.email, time: c.time, committer: c.author, committerEmail: c.email, committerTime: c.time,
+          message: c.subject + '\\n\\nОбъекты тенанта видны только в его приложении: фильтр по tenant_id\\nв API и в выдаче камер.' } }, '*');
+      setTimeout(() => window.postMessage({ type: 'logContains', hash: m.hash, branches: ['master', 'origin/master'] }, '*'), 50);
+    }
   },
 });
 ${o.script ? `window.addEventListener('load', () => setTimeout(() => { ${o.script} }, 400));` : ''}
@@ -186,6 +243,16 @@ ${o.script ? `window.addEventListener('load', () => setTimeout(() => { ${o.scrip
     view: 'dialog',
     init: { ...init, included: null, message: 'Распределение камер: режим --apply' },
     script: `document.getElementById('commitMore').click();`,
+  });
+  const logUi = { tab: 'log', log: { branchesVisible: true, branchesWidth: 230, detailsWidth: 380, filesShare: 0.5, filesGroupByDir: true, branchesCollapsed: [], filter: { text: '', regex: false, matchCase: false } } };
+  page('log', { ui: { ...base, ...logUi } });
+  page('log-selected', { ui: { ...base, ...logUi }, script: `document.querySelector('.commit-row[data-i="3"]').dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));` });
+  page('diffwin', {
+    view: 'diff',
+    init: {
+      type: 'diffInit', title: 'a1000000  Лог: граф', files: files.filter((f) => f.group === 'changes'),
+      selected: 'packaging/distribute_cameras.py', prefs: {}, iconCss: state.iconCss, folderIcon: folder.closed, folderOpenIcon: folder.open,
+    },
   });
   console.log(JSON.stringify({ outDir, palette, sampleIcon: files[2].icon, folder }, null, 1));
 }

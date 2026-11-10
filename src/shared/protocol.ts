@@ -4,8 +4,8 @@
 export type FileKind = 'modified' | 'added' | 'deleted' | 'renamed' | 'unversioned' | 'conflict';
 export type GroupId = 'conflicts' | 'changes' | 'unversioned';
 
-/** Which UI a webview hosts. */
-export type ViewKind = 'panel' | 'dialog';
+/** Which UI a webview hosts: the Git panel, the Commit Changes dialog or the diff window of a commit. */
+export type ViewKind = 'panel' | 'dialog' | 'diff';
 
 export type DiffMode = 'split' | 'unified';
 
@@ -88,6 +88,72 @@ export interface DialogPrefs {
   signOff?: boolean;
 }
 
+// ---------------------------------------------------------------- Log
+
+export interface LogCommit {
+  hash: string;
+  parents: string[];
+  author: string;
+  email: string;
+  /** Author date, seconds since the epoch. */
+  time: number;
+  /** Decorations as `git log %D` prints them: "HEAD -> master", "origin/master", "tag: v1.0". */
+  refs: string[];
+  subject: string;
+}
+
+export interface BranchRef {
+  name: string;
+  hash: string;
+  upstream?: string;
+}
+
+export interface RefsInfo {
+  head: { branch: string | null; hash: string | null };
+  local: BranchRef[];
+  /** "origin/master" etc. */
+  remote: BranchRef[];
+  tags: BranchRef[];
+}
+
+export interface CommitDetails {
+  hash: string;
+  parents: string[];
+  author: string;
+  email: string;
+  time: number;
+  committer: string;
+  committerEmail: string;
+  committerTime: number;
+  message: string;
+}
+
+export interface LogFilter {
+  text: string;
+  regex: boolean;
+  matchCase: boolean;
+  /** Revision to show (a branch, a tag, "HEAD"); none means all branches. */
+  branch?: string;
+  user?: string;
+  since?: string;
+  until?: string;
+  /** What the Date button shows, e.g. "Last 7 days". */
+  dateLabel?: string;
+  /** Repo-relative paths. */
+  paths?: string[];
+}
+
+export type LogPickKind = 'branch' | 'user' | 'date' | 'paths';
+
+/** Diff window layout the extension keeps between openings. */
+export interface DiffWindowPrefs {
+  mode?: DiffMode;
+  collapse?: boolean;
+  groupByDir?: boolean;
+  /** Width of the file list, px. */
+  listWidth?: number;
+}
+
 export interface CommitRequest {
   type: 'commit';
   message: string;
@@ -113,7 +179,23 @@ export type ToWebview =
   // Commit dialog. `included: null` means the default: everything in Changes.
   | { type: 'dialogInit'; included: string[] | null; push: boolean; message: string; author: string; prefs: DialogPrefs }
   | { type: 'include'; included: string[] | null; push: boolean }
-  | { type: 'setMessage'; message: string };
+  | { type: 'setMessage'; message: string }
+  // Log tab of the panel
+  | { type: 'logRefs'; refs: RefsInfo }
+  | { type: 'logCommits'; requestId: number; skip: number; commits: LogCommit[]; hasMore: boolean; error?: string }
+  /** Branches, tags or HEAD moved: the log should reload. */
+  | { type: 'logChanged' }
+  | {
+    type: 'logDetails'; hash: string; details?: CommitDetails; files: FileEntry[]; error?: string;
+    folderIcon?: IconRef; folderOpenIcon?: IconRef; iconCss: string;
+  }
+  | { type: 'logContains'; hash: string; branches: string[] }
+  | { type: 'logPicked'; kind: LogPickKind; filter: Partial<LogFilter> }
+  // Diff window
+  | {
+    type: 'diffInit'; title: string; files: FileEntry[]; selected?: string; prefs: DiffWindowPrefs;
+    folderIcon?: IconRef; folderOpenIcon?: IconRef; iconCss: string;
+  };
 
 export type FromWebview =
   | { type: 'ready' }
@@ -133,4 +215,13 @@ export type FromWebview =
   | { type: 'history' }
   | { type: 'cancel' }
   /** The modal dialog was resized (webview size, without VS Code's modal title bar and border). */
-  | { type: 'dialogSize'; width: number; height: number };
+  | { type: 'dialogSize'; width: number; height: number }
+  // Log tab of the panel
+  | { type: 'logRefsRequest' }
+  | { type: 'logLoad'; requestId: number; filter: LogFilter; skip: number; count: number }
+  | { type: 'logSelect'; hash: string }
+  | { type: 'logPick'; kind: LogPickKind; filter: LogFilter }
+  | { type: 'logShowDiff'; hash: string; path?: string }
+  | { type: 'copy'; text: string }
+  // Diff window
+  | { type: 'diffPrefs'; prefs: DiffWindowPrefs };

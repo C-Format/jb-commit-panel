@@ -1,5 +1,11 @@
 import * as vscode from 'vscode';
+import { DiffWindow } from './diffWindow';
 import { HEAD_SCHEME, LocalChangesView, type RowContext } from './panel';
+
+/** Context of a commit row in the Log (from `data-vscode-context`). */
+interface CommitContext {
+  hash?: string;
+}
 
 export function activate(ctx: vscode.ExtensionContext): void {
   const view = new LocalChangesView(ctx);
@@ -16,8 +22,19 @@ export function activate(ctx: vscode.ExtensionContext): void {
       webviewOptions: { retainContextWhenHidden: true },
       supportsMultipleEditorsPerDocument: false,
     }),
+    vscode.window.registerCustomEditorProvider(DiffWindow.viewType, view.diffWindow.provider, {
+      webviewOptions: { retainContextWhenHidden: true },
+      supportsMultipleEditorsPerDocument: false,
+    }),
 
-    cmd('jbCommitPanel.refresh', () => view.refresh()),
+    // Context menu of a commit in the Log.
+    cmd('jbCommitPanel.log.copyHash', (c: CommitContext) => c?.hash && view.log.handle({ type: 'copy', text: c.hash })),
+    cmd('jbCommitPanel.log.showDiff', (c: CommitContext) => c?.hash && view.log.handle({ type: 'logShowDiff', hash: c.hash })),
+
+    cmd('jbCommitPanel.refresh', () => {
+      view.log.refresh();
+      return view.refresh();
+    }),
     cmd('jbCommitPanel.commit', () => view.commitCommand()),
     cmd('jbCommitPanel.openSettings', () =>
       vscode.commands.executeCommand('workbench.action.openSettings', `@ext:${ctx.extension.id}`)),

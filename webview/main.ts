@@ -1,9 +1,12 @@
-// Webview entry. The same bundle runs the Local Changes panel and the Commit Changes dialog;
-// the extension tells them apart with <body data-view="panel|dialog">.
+// Webview entry. The same bundle runs the Git panel (Local Changes and Log), the Commit Changes
+// dialog and the diff window of a commit; the extension tells them apart with <body data-view>.
 import '@vscode/codicons/dist/codicon.css';
 import './style.css';
 import { startDialog } from './commitView';
+import { startDiffWindow } from './diffView';
 import { startPanel } from './panelView';
 
-if (document.body.dataset.view === 'dialog') startDialog();
+const view = document.body.dataset.view;
+if (view === 'dialog') startDialog();
+else if (view === 'diff') startDiffWindow();
 else startPanel();

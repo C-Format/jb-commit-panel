@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { Git, parseStatus } from '../src/git';
+import { Git, type LogQuery, parseStatus } from '../src/git';
 
 const git = new Git('git');
 const sh = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8' });
@@ -126,6 +126,53 @@ async function main() {
     write(root, 'a.txt', 'resolved\n');
     await git.commit(root, gitDir, { message: 'merge', amend: false, files: files.filter((f) => f.path === 'a.txt') });
     assert.equal(sh(root, 'rev-list', '--parents', '-n1', 'HEAD').trim().split(' ').length, 3, 'merge commit');
+
+    // Log. History now: init → "message only" → "signed" → ("other" | "mine") → "merge".
+    sh(root, 'tag', '-a', 'v1', '-m', 'release 1');
+    const refs = await git.refs(root);
+    assert.equal(refs.head.branch, 'main');
+    assert.deepEqual(refs.local.map((b) => b.name).sort(), ['main', 'other']);
+    assert.equal(refs.tags.find((t) => t.name === 'v1')?.hash, refs.head.hash, 'annotated tag peeled to its commit');
+
+    const all = (await git.log(root, { count: 100 })).commits;
+    assert.deepEqual(all.map((c) => c.subject).filter((s) => s !== 'mine' && s !== 'other'), ['merge', 'signed', 'message only', 'init']);
+    assert.equal(all.length, 6);
+    const pos = new Map(all.map((c, i) => [c.hash, i]));
+    for (const c of all) for (const p of c.parents) assert.ok(pos.get(p)! > pos.get(c.hash)!, 'children before parents');
+    assert.equal(all[0].parents.length, 2);
+    assert.ok(all[0].refs.includes('HEAD -> main') && all[0].refs.includes('tag: v1'), all[0].refs.join());
+    assert.equal(all.find((c) => c.subject === 'signed')?.author, 'Other Person');
+
+    const page1 = await git.log(root, { count: 3 });
+    const page2 = await git.log(root, { count: 3, skip: 3 });
+    assert.ok(page1.hasMore && !page2.hasMore);
+    assert.deepEqual([...page1.commits, ...page2.commits].map((c) => c.hash), all.map((c) => c.hash), 'pages');
+
+    const subjects = async (q: Partial<LogQuery>) => (await git.log(root, { count: 100, ...q })).commits.map((c) => c.subject);
+    assert.deepEqual(await subjects({ text: 'SIGNED' }), ['signed']);
+    assert.deepEqual(await subjects({ text: 'SIGNED', matchCase: true }), []);
+    assert.deepEqual(await subjects({ text: 'm.ne', regex: true }), ['mine']);
+    assert.deepEqual(await subjects({ text: 'm.ne' }), [], 'not a regex unless asked');
+    assert.deepEqual(await subjects({ author: 'Other Person' }), ['signed']);
+    const mine = all.find((c) => c.subject === 'mine')!;
+    assert.deepEqual(await subjects({ text: mine.hash.slice(0, 8) }), ['mine'], 'hash prefix');
+    assert.deepEqual(await subjects({ ref: 'other' }), ['other', 'signed', 'message only', 'init']);
+    assert.deepEqual(await subjects({ paths: ['dir/c.txt'] }), ['signed', 'message only', 'init']);
+
+    const signed = all.find((c) => c.subject === 'signed')!;
+    const details = await git.commitDetails(root, all[0].hash);
+    assert.equal(details.message, 'merge');
+    assert.equal(details.parents.length, 2);
+    assert.deepEqual(await git.commitChanges(root, signed.hash, signed.parents[0]), [{ path: 'dir/c.txt', kind: 'modified', group: 'changes' }]);
+    const initial = all.at(-1)!;
+    assert.deepEqual((await git.commitChanges(root, initial.hash, undefined)).map((f) => `${f.kind}:${f.path}`),
+      ['added:a.txt', 'added:b.txt', 'added:dir/c.txt', 'added:gone.txt', 'added:old name.txt']);
+    const messageOnly = all.find((c) => c.subject === 'message only')!;
+    const renamed = (await git.commitChanges(root, messageOnly.hash, initial.hash)).find((f) => f.kind === 'renamed');
+    assert.deepEqual(renamed, { path: 'new name.txt', origPath: 'old name.txt', kind: 'renamed', group: 'changes' });
+    assert.deepEqual((await git.branchesContaining(root, signed.hash)).sort(), ['main', 'other']);
+    assert.deepEqual((await git.authors(root)).sort(), ['Other Person', 'Test']);
+    assert.equal((await git.showFile(root, 'v1', 'a.txt', 1e6))?.toString(), 'resolved\n');
 
     // Parser edge cases.
     assert.deepEqual(parseStatus(''), []);

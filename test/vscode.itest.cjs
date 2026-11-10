@@ -45,6 +45,21 @@ exports.run = async () => {
     tabs = dialogTabs();
     if (modal) check('closeModalEditor closes it (it really is modal)', tabs.length === 0, tabs);
     else check('closeModalEditor leaves the tab alone', tabs.length === 1, tabs);
+
+    // Log → Show Diff: the diff window of a commit, titled "<hash> <subject>".
+    const head = git('rev-parse', 'HEAD').trim();
+    const diffTabs = () => vscode.window.tabGroups.all.flatMap((g) =>
+      g.tabs.filter((t) => t.label === `${head.slice(0, 8)}  init`).map(() => g.viewColumn));
+    await vscode.commands.executeCommand('jbCommitPanel.log.showDiff', { hash: head });
+    await sleep(2500);
+    tabs = diffTabs();
+    check('Log → Show Diff opens the diff window of the commit', tabs.length === 1, vscode.window.tabGroups.all.map((g) => g.tabs.map((t) => t.label)));
+    if (modal) {
+      check('…as a modal window', tabs[0] !== 1, tabs);
+      await vscode.commands.executeCommand('workbench.action.closeModalEditor');
+      await sleep(800);
+      check('…that closes like one', diffTabs().length === 0, diffTabs());
+    }
   } catch (e) {
     check('no exceptions', false, String(e?.stack ?? e));
   } finally {

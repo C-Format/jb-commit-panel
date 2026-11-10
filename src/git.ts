@@ -2,7 +2,7 @@
 import { spawn } from 'node:child_process';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
-import type { FileEntry, FileKind, GroupId } from './shared/protocol';
+import type { CommitDetails, FileEntry, FileKind, GroupId, LogCommit, RefsInfo } from './shared/protocol';
 
 export class GitError extends Error {
   constructor(message: string, readonly stderr: string, readonly exitCode: number | null) {
@@ -101,12 +101,154 @@ export class Git {
   }
 
   /** File content at HEAD, or null when HEAD or the path doesn't exist there. */
-  async showHead(root: string, relPath: string, maxBytes: number): Promise<Buffer | null> {
+  showHead(root: string, relPath: string, maxBytes: number): Promise<Buffer | null> {
+    return this.showFile(root, 'HEAD', relPath, maxBytes);
+  }
+
+  /** File content at a revision, or null when the revision or the path doesn't exist there. */
+  async showFile(root: string, rev: string, relPath: string, maxBytes: number): Promise<Buffer | null> {
     try {
-      return (await this.run(root, ['cat-file', 'blob', `HEAD:${relPath}`], { maxBytes })).stdout;
+      return (await this.run(root, ['cat-file', 'blob', `${rev}:${relPath}`], { maxBytes })).stdout;
     } catch (e) {
       if (e instanceof GitError && e.message === 'Output too large') throw e;
       return null;
+    }
+  }
+
+  // ------------------------------------------------------------ log
+
+  /**
+   * One page of the log in topological order (children before parents, as the graph needs).
+   * Without `ref` it is everything: local and remote branches, tags and HEAD.
+   */
+  async log(root: string, q: LogQuery): Promise<{ commits: LogCommit[]; hasMore: boolean }> {
+    const args = ['log', '--topo-order', '--no-color', `--format=${LOG_FORMAT}`, `--max-count=${q.count + 1}`];
+    if (q.skip) args.push(`--skip=${q.skip}`);
+    const patterns = !!(q.text || q.author);
+    if (patterns) args.push('--extended-regexp');
+    if (patterns && !q.matchCase) args.push('--regexp-ignore-case');
+    if (q.text) args.push(`--grep=${q.regex ? q.text : escapeRegExp(q.text)}`);
+    if (q.author) args.push(`--author=${escapeRegExp(q.author)}`);
+    if (q.since) args.push(`--since=${q.since}`);
+    if (q.until) args.push(`--until=${q.until}`);
+    if (q.ref) args.push(q.ref);
+    else args.push('--branches', '--remotes', '--tags', 'HEAD');
+    args.push('--', ...(q.paths ?? []));
+
+    let commits: LogCommit[];
+    try {
+      commits = parseLog(await this.text(root, args));
+    } catch (e) {
+      if (await this.hasNoCommits(root)) return { commits: [], hasMore: false };
+      throw e;
+    }
+    const hasMore = commits.length > q.count;
+    if (hasMore) commits.length = q.count;
+
+    // "Text or hash": a hash (prefix) finds that commit too, like in JetBrains.
+    if (q.text && !q.skip && /^[0-9a-f]{4,40}$/i.test(q.text) && !commits.some((c) => c.hash.startsWith(q.text!.toLowerCase()))) {
+      try {
+        const byHash = parseLog(await this.text(root, ['log', '-1', '--no-color', `--format=${LOG_FORMAT}`, `${q.text}^{commit}`, '--']));
+        commits.unshift(...byHash);
+      } catch {
+        /* not a revision */
+      }
+    }
+    return { commits, hasMore };
+  }
+
+  private async hasNoCommits(root: string): Promise<boolean> {
+    try {
+      await this.run(root, ['rev-parse', '--verify', '--quiet', 'HEAD']);
+      return false;
+    } catch {
+      return true;
+    }
+  }
+
+  /** Branches and tags for the Branches pane and the ref labels. */
+  async refs(root: string): Promise<RefsInfo> {
+    const out = await this.text(root, [
+      'for-each-ref', '--format=%(refname)%00%(objectname)%00%(*objectname)%00%(symref)%00%(upstream:short)',
+      'refs/heads', 'refs/remotes', 'refs/tags',
+    ]);
+    const info: RefsInfo = { head: { branch: null, hash: null }, local: [], remote: [], tags: [] };
+    for (const line of out.split('\n')) {
+      if (!line) continue;
+      const [refname, hash, peeled, symref, upstream] = line.split('\0');
+      if (symref) continue; // origin/HEAD
+      if (refname.startsWith('refs/heads/')) {
+        info.local.push({ name: refname.slice(11), hash, upstream: upstream || undefined });
+      } else if (refname.startsWith('refs/remotes/')) {
+        info.remote.push({ name: refname.slice(13), hash });
+      } else if (refname.startsWith('refs/tags/')) {
+        info.tags.push({ name: refname.slice(10), hash: peeled || hash });
+      }
+    }
+    try {
+      info.head.hash = (await this.text(root, ['rev-parse', '--verify', '--quiet', 'HEAD'])).trim() || null;
+    } catch {
+      /* no commits yet */
+    }
+    try {
+      info.head.branch = (await this.text(root, ['symbolic-ref', '--quiet', '--short', 'HEAD'])).trim() || null;
+    } catch {
+      /* detached */
+    }
+    return info;
+  }
+
+  async commitDetails(root: string, hash: string): Promise<CommitDetails> {
+    const out = await this.text(root, [
+      'show', '-s', '--no-color', '--format=%H%x00%P%x00%an%x00%ae%x00%at%x00%cn%x00%ce%x00%ct%x00%B', hash, '--',
+    ]);
+    const [full, parents, author, email, time, committer, committerEmail, committerTime, ...message] = out.split('\0');
+    return {
+      hash: full,
+      parents: parents ? parents.split(' ') : [],
+      author,
+      email,
+      time: Number(time),
+      committer,
+      committerEmail,
+      committerTime: Number(committerTime),
+      message: message.join('\0').replace(/\s+$/, ''),
+    };
+  }
+
+  /** Files changed by a commit compared to its first parent (everything is added for a root commit). */
+  async commitChanges(root: string, hash: string, firstParent: string | undefined): Promise<FileEntry[]> {
+    const args = firstParent
+      ? ['diff-tree', '-r', '-z', '--no-commit-id', '--name-status', '-M', firstParent, hash]
+      : ['diff-tree', '-r', '-z', '--no-commit-id', '--name-status', '-M', '--root', hash];
+    return parseNameStatus(await this.text(root, args));
+  }
+
+  /** Branches (local and remote) that contain a commit. */
+  async branchesContaining(root: string, hash: string): Promise<string[]> {
+    const out = await this.text(root, ['branch', '--all', '--contains', hash, '--format=%(refname)']);
+    return out.split('\n')
+      .filter((r) => r && !r.endsWith('/HEAD'))
+      .map((r) => r.replace(/^refs\/(heads|remotes)\//, ''));
+  }
+
+  /** Authors of recent commits, most active first (for the User filter). */
+  async authors(root: string): Promise<string[]> {
+    try {
+      const out = await this.text(root, ['log', '--branches', '--remotes', '--max-count=3000', '--format=%an']);
+      const counts = new Map<string, number>();
+      for (const name of out.split('\n')) if (name) counts.set(name, (counts.get(name) ?? 0) + 1);
+      return [...counts.entries()].sort((a, b) => b[1] - a[1]).map(([name]) => name);
+    } catch {
+      return [];
+    }
+  }
+
+  async userName(root: string): Promise<string | undefined> {
+    try {
+      return (await this.text(root, ['config', 'user.name'])).trim() || undefined;
+    } catch {
+      return undefined;
     }
   }
 
@@ -211,6 +353,70 @@ export interface CommitOptions {
   signOff?: boolean;
   /** Override the author: "Name <email>" (git commit --author). */
   author?: string;
+}
+
+export interface LogQuery {
+  /** Branch, tag or other revision to show; undefined means all branches, remotes, tags and HEAD. */
+  ref?: string;
+  /** Message text (or a hash) to look for. */
+  text?: string;
+  regex?: boolean;
+  matchCase?: boolean;
+  author?: string;
+  /** Anything `git log --since/--until` understands, e.g. "2026-11-01" or "7 days ago". */
+  since?: string;
+  until?: string;
+  paths?: string[];
+  skip?: number;
+  count: number;
+}
+
+const LOG_FORMAT = '%x1e%H%x1f%P%x1f%an%x1f%ae%x1f%at%x1f%D%x1f%s';
+
+export function parseLog(out: string): LogCommit[] {
+  const commits: LogCommit[] = [];
+  for (const rec of out.split('\x1e')) {
+    const f = rec.replace(/\n$/, '').split('\x1f');
+    if (f.length < 7) continue;
+    const [hash, parents, author, email, time, refs, ...subject] = f;
+    commits.push({
+      hash,
+      parents: parents ? parents.split(' ') : [],
+      author,
+      email,
+      time: Number(time),
+      refs: refs ? refs.split(', ') : [],
+      subject: subject.join('\x1f'),
+    });
+  }
+  return commits;
+}
+
+/** `git diff-tree -z --name-status` → entries (all in the Changes group). */
+export function parseNameStatus(out: string): FileEntry[] {
+  const parts = out.split('\0');
+  const files: FileEntry[] = [];
+  for (let i = 0; i < parts.length; i++) {
+    const status = parts[i];
+    if (!status) continue;
+    const code = status[0];
+    if (code === 'R' || code === 'C') {
+      const from = parts[++i];
+      const to = parts[++i];
+      if (code === 'R') files.push({ path: to, origPath: from, kind: 'renamed', group: 'changes' });
+      else files.push({ path: to, kind: 'added', group: 'changes' });
+      continue;
+    }
+    const path = parts[++i];
+    if (!path) continue;
+    const kind = code === 'A' ? 'added' : code === 'D' ? 'deleted' : 'modified';
+    files.push({ path, kind, group: 'changes' });
+  }
+  return files;
+}
+
+function escapeRegExp(s: string): string {
+  return s.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&');
 }
 
 export function commitPathspecs(files: FileEntry[]): string[] {

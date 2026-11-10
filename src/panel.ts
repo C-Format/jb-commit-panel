@@ -1,19 +1,20 @@
 // Keeps the changes list in sync with git for the Local Changes panel and the Commit Changes dialog,
 // serves diffs and runs commit / push / rollback.
-import * as crypto from 'node:crypto';
-import * as fsSync from 'node:fs';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
-import { Git, GitError, isInSequencerState } from './git';
+import { Git, isInSequencerState } from './git';
 import { getGitApi, type GitAPI } from './gitApi';
+import { DiffWindow } from './diffWindow';
 import { IconResolver } from './icons';
+import { GitLog } from './log';
+import { modalEditorsEnabled, ModalSize, openModalEditor } from './modal';
 import type {
   CommitRequest, DialogPrefs, DiffMessage, FileEntry, FromWebview, StateMessage, SyntaxPalette, ToWebview, ViewKind,
 } from './shared/protocol';
 import { loadSyntaxPalette } from './theme';
+import { errorText, firstLine, makeDiff, MAX_DIFF_BYTES, realPath, TooLarge, webviewHtml } from './util';
 
-const MAX_DIFF_BYTES = 2 * 1024 * 1024;
 const MAX_UNVERSIONED = 2000;
 const MAX_HISTORY = 20;
 const REPO_KEY = 'jbCommitPanel.repo';
@@ -23,13 +24,9 @@ const DIALOG_PREFS_KEY = 'jbCommitPanel.dialogPrefs';
 export const HEAD_SCHEME = 'jbcp-head';
 /** The "file" the Commit Changes custom editor is opened for; its name becomes the dialog title. */
 const DIALOG_URI = vscode.Uri.from({ scheme: 'jbcp-commit', path: '/Commit Changes' });
-/** VS Code's MODAL_GROUP editor group id (src/vs/workbench/services/editor/common/editorService.ts). */
-const MODAL_GROUP = -4;
 const DIALOG_SIZE_KEY = 'jbCommitPanel.dialogSize';
 /** About the JetBrains Commit Changes dialog on a 14" MacBook. VS Code shrinks it to fit the window. */
 const DEFAULT_DIALOG_SIZE = { width: 1000, height: 700 };
-/** VS Code's modal frame around the webview: 1px border on each side and the 33px title bar. */
-const MODAL_CHROME = { width: 2, height: 35 };
 /** JetBrains' "Use non-modal commit interface": commit form and checkboxes right in the panel. */
 export const NON_MODAL_SETTING = 'jbCommitPanel.nonModalCommit';
 
@@ -37,19 +34,6 @@ export const NON_MODAL_SETTING = 'jbCommitPanel.nonModalCommit';
 const LATEST_ONLY = new Set<ToWebview['type']>(['state', 'palette', 'config', 'busy']);
 /** Queued messages that `ready` sends again anyway, in their current form. */
 const RESENT_ON_READY = new Set<ToWebview['type']>(['state', 'palette', 'config', 'include']);
-
-class TooLarge extends Error {}
-
-export function errorText(e: unknown): string {
-  const err = e as { stderr?: unknown; message?: unknown } | undefined;
-  const stderr = typeof err?.stderr === 'string' ? err.stderr.trim() : '';
-  if (stderr) return stderr;
-  return typeof err?.message === 'string' ? err.message : String(e);
-}
-
-function firstLine(s: string): string {
-  return s.split('\n').find((l) => l.trim())?.trim() ?? s;
-}
 
 /** Context object VS Code passes to webview context-menu commands (from `data-vscode-context`). */
 export interface RowContext {
@@ -136,8 +120,34 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
   private refreshQueued = false;
   private stale = true;
   private busy = false;
+  private readonly dialogSize: ModalSize;
+  /** Log tab of the panel. */
+  readonly log: GitLog;
+  /** Modal diff window for the files of a commit. */
+  readonly diffWindow: DiffWindow;
 
   constructor(private readonly ctx: vscode.ExtensionContext) {
+    this.dialogSize = new ModalSize(ctx.globalState, DIALOG_SIZE_KEY, DEFAULT_DIALOG_SIZE);
+    this.diffWindow = new DiffWindow({
+      git: () => this.git,
+      root: () => this.root,
+      icons: this.icons,
+      palette: () => this.palette,
+      globalState: ctx.globalState,
+      webviewOptions: () => this.webviewOptions(),
+      html: (webview) => this.html(webview, 'diff'),
+      openFile: (relPath) => this.openFile(relPath),
+    });
+    this.log = new GitLog({
+      git: () => this.git,
+      root: () => this.root,
+      icons: this.icons,
+      post: (m) => {
+        if (this.panelClient) this.postTo(this.panelClient, m);
+      },
+      panelUri: (u) => this.panelClient?.webview.asWebviewUri(u).toString() ?? u.toString(),
+      showDiff: (diff) => this.diffWindow.show(diff),
+    });
     this.initialized = this.init();
   }
 
@@ -213,29 +223,9 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
   }
 
   private html(webview: vscode.Webview, kind: ViewKind): string {
-    const media = vscode.Uri.joinPath(this.ctx.extensionUri, 'media');
-    const js = webview.asWebviewUri(vscode.Uri.joinPath(media, 'webview.js'));
-    const css = webview.asWebviewUri(vscode.Uri.joinPath(media, 'webview.css'));
-    const nonce = crypto.randomBytes(16).toString('base64');
-    const csp = [
-      `default-src 'none'`,
-      `img-src ${webview.cspSource} data:`,
-      `style-src ${webview.cspSource} 'unsafe-inline'`,
-      `font-src ${webview.cspSource}`,
-      `script-src 'nonce-${nonce}'`,
-    ].join('; ');
     // The panel needs the commit mode before its first paint, otherwise the form would flash.
     const bodyAttrs = kind === 'panel' && this.nonModal ? ' data-non-modal' : '';
-    return `<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="UTF-8">
-<meta http-equiv="Content-Security-Policy" content="${csp}">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<link rel="stylesheet" href="${css}">
-</head>
-<body data-view="${kind}"${bodyAttrs}><div id="app"></div><script nonce="${nonce}" src="${js}"></script></body>
-</html>`;
+    return webviewHtml(webview, this.ctx.extensionUri, kind, bodyAttrs);
   }
 
   private postTo(client: Client, m: ToWebview): void {
@@ -253,6 +243,10 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
 
   private async onMessage(m: FromWebview, client: Client): Promise<void> {
     try {
+      if (GitLog.handles(m)) {
+        if (client.kind === 'panel') await this.log.handle(m);
+        return;
+      }
       switch (m.type) {
         case 'ready': {
           const pending = client.pending;
@@ -315,7 +309,7 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
           if (client === this.dialog?.client) this.dialog.panel.dispose();
           break;
         case 'dialogSize':
-          await this.rememberDialogSize(client, m.width, m.height);
+          if (this.dialog?.modal && this.dialog.client === client) await this.dialogSize.remember(m.width, m.height);
           break;
       }
     } catch (e) {
@@ -357,6 +351,7 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
     this.files = [];
     this.byPath.clear();
     for (const c of this.clients()) c.lastDiff = undefined;
+    this.log.reset();
     if (!root) return;
     if (remember) await this.ctx.workspaceState.update(REPO_KEY, root);
     try {
@@ -413,6 +408,7 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
     try {
       await this.loadStatus();
       this.postState();
+      void this.log.checkRefs();
     } finally {
       this.refreshing = false;
       if (this.refreshQueued) {
@@ -488,7 +484,9 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
   private async reloadTheme(): Promise<void> {
     await this.loadTheme();
     this.applyWebviewOptions();
+    this.diffWindow.applyWebviewOptions();
     this.post({ type: 'palette', palette: this.palette });
+    this.diffWindow.updatePalette();
     this.postState();
   }
 
@@ -508,22 +506,10 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
     const origLabel = isNew ? 'New file' : `${this.head.short ?? 'HEAD'}  ${origPath}`;
     const modLabel = entry.kind === 'deleted' ? 'Deleted'
       : entry.kind === 'renamed' ? `Current version  ${entry.path}` : 'Current version';
-    const base = { type: 'diff' as const, requestId, path: relPath, origLabel, modLabel, original: '', modified: '' };
-    try {
-      const [orig, mod] = await Promise.all([
-        isNew ? Buffer.alloc(0) : this.git.showHead(root, origPath, MAX_DIFF_BYTES).then((b) => b ?? Buffer.alloc(0)),
-        entry.kind === 'deleted' ? Buffer.alloc(0) : this.readWorkingFile(root, entry.path),
-      ]);
-      const version = crypto.createHash('sha1').update(origLabel).update(modLabel).update(orig).update('\0').update(mod).digest('hex');
-      if (isBinary(orig) || isBinary(mod)) return { ...base, status: 'binary', version };
-      const decoder = new TextDecoder('utf-8');
-      return { ...base, status: 'text', original: decoder.decode(orig), modified: decoder.decode(mod), version };
-    } catch (e) {
-      if (e instanceof TooLarge || (e instanceof GitError && e.message === 'Output too large')) {
-        return { ...base, status: 'tooLarge', version: 'tooLarge' };
-      }
-      return { ...base, status: 'error', message: errorText(e), version: `error:${errorText(e)}` };
-    }
+    return makeDiff({ requestId, path: relPath, origLabel, modLabel }, () => Promise.all([
+      isNew ? Buffer.alloc(0) : this.git.showHead(root, origPath, MAX_DIFF_BYTES).then((b) => b ?? Buffer.alloc(0)),
+      entry.kind === 'deleted' ? Buffer.alloc(0) : this.readWorkingFile(root, entry.path),
+    ]));
   }
 
   private async readWorkingFile(root: string, relPath: string): Promise<Buffer> {
@@ -792,45 +778,11 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
 
   /**
    * Opens the dialog as a custom editor in VS Code's modal editor part, an overlay above the whole
-   * window (like Settings). ViewColumn can't express MODAL_GROUP, but the internal "_workbench.openWith"
-   * passes the group through as is. With workbench.editor.useModal = "off" it becomes a normal tab.
-   *
-   * A new modal gets its own size and is never maximized: otherwise VS Code reuses whatever the last
-   * modal editor (Settings included) had, often "maximized" (almost the whole window). Bringing back
-   * an open dialog passes no size, so the user's resizing or maximizing stays.
+   * window (like Settings). A new one gets its own size; bringing back an open dialog passes none,
+   * so resizing or maximizing it on the way stays.
    */
-  private async openDialogEditor(fresh: boolean): Promise<boolean> {
-    const options: Record<string, unknown> = { preserveFocus: false };
-    if (fresh) options.modal = { maximized: false, size: this.dialogSize() };
-    try {
-      await vscode.commands.executeCommand(
-        '_workbench.openWith', DIALOG_URI, LocalChangesView.dialogViewType, [MODAL_GROUP, options],
-      );
-      return true;
-    } catch (e) {
-      console.warn(`[jb-commit-panel] commit dialog as a modal editor failed, using a tab: ${errorText(e)}`);
-      return false;
-    }
-  }
-
-  /** Size for a new modal dialog: the last one the user left it at, or the default. */
-  private dialogSize(): { width: number; height: number } {
-    const saved = this.ctx.globalState.get<{ width: number; height: number }>(DIALOG_SIZE_KEY);
-    return saved && saved.width >= 400 && saved.height >= 300 ? saved : DEFAULT_DIALOG_SIZE;
-  }
-
-  /** Remembers the size the user gave the modal dialog (the webview reports its own size). */
-  private async rememberDialogSize(client: Client, webviewWidth: number, webviewHeight: number): Promise<void> {
-    if (!this.dialog?.modal || this.dialog.client !== client) return;
-    const size = {
-      width: Math.round(webviewWidth + MODAL_CHROME.width),
-      height: Math.round(webviewHeight + MODAL_CHROME.height),
-    };
-    const known = this.dialogSize();
-    // A pixel or two off is rounding, not the user resizing.
-    if (Math.abs(size.width - known.width) <= 4 && Math.abs(size.height - known.height) <= 4) return;
-    if (size.width < 400 || size.height < 300) return;
-    await this.ctx.globalState.update(DIALOG_SIZE_KEY, size);
+  private openDialogEditor(fresh: boolean): Promise<boolean> {
+    return openModalEditor(DIALOG_URI, LocalChangesView.dialogViewType, fresh ? this.dialogSize.get() : undefined);
   }
 
   /** Custom editor behind the modal Commit Changes dialog; the "document" is just DIALOG_URI. */
@@ -841,7 +793,7 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
       // Without a request it is an editor VS Code restored or reopened from history: default selection.
       const request = this.dialogRequest;
       this.dialogRequest = undefined;
-      const modal = !!request && vscode.workspace.getConfiguration().get<string>('workbench.editor.useModal') !== 'off';
+      const modal = !!request && modalEditorsEnabled();
       this.attachDialog(panel, 'editor', request?.included ?? null, request?.push ?? false, modal);
     },
   };
@@ -949,18 +901,7 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
     if (this.refreshTimer) clearTimeout(this.refreshTimer);
     for (const c of this.clients()) if (c.liveDiffTimer) clearTimeout(c.liveDiffTimer);
     this.dialog?.panel.dispose();
+    this.diffWindow.dispose();
     for (const d of [...this.repoDisposables, ...this.disposables]) d.dispose();
   }
-}
-
-function realPath(p: string): string {
-  try {
-    return fsSync.realpathSync.native(p);
-  } catch {
-    return path.resolve(p);
-  }
-}
-
-function isBinary(buf: Buffer): boolean {
-  return buf.subarray(0, 8000).includes(0);
 }

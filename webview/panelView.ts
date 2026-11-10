@@ -5,7 +5,10 @@ import type { DiffMode, FileEntry, StateMessage, ToWebview } from '../src/shared
 import { ChangesTree } from './changesTree';
 import { DiffPane } from './diffPane';
 import { $, attr, dragHandle, esc, icon, post, primaryMod, tb, vscodeApi } from './dom';
+import { defaultLogUi, type LogUiState, LogView } from './logView';
 import type { Row } from './tree';
+
+type Tab = 'changes' | 'log';
 
 interface Persisted {
   leftWidth: number;
@@ -19,9 +22,14 @@ interface Persisted {
   toggles: Record<string, boolean>;
   collapsed: string[];
   selected?: string;
+  /** Local Changes or Log, like the tabs of the JetBrains Git tool window. */
+  tab: Tab;
+  log: LogUiState;
 }
 
 export function startPanel(): void {
+  const saved = vscodeApi.getState<Partial<Persisted>>() ?? {};
+  const logDefaults = defaultLogUi();
   const ui: Persisted = {
     leftWidth: 420,
     mode: 'unified',
@@ -32,7 +40,9 @@ export function startPanel(): void {
     amend: false,
     toggles: {},
     collapsed: [],
-    ...(vscodeApi.getState<Persisted>() ?? {}),
+    ...saved,
+    tab: saved.tab === 'log' ? 'log' : 'changes',
+    log: { ...logDefaults, ...saved.log, filter: { ...logDefaults.filter, ...saved.log?.filter } },
   };
 
   let saveTimer: number | undefined;
@@ -51,6 +61,12 @@ export function startPanel(): void {
   let pendingInclude: string[] | null = null;
 
   document.getElementById('app')!.innerHTML = `
+<div class="panel-root">
+<div class="tabs" role="tablist">
+  <button class="tab" id="tabChanges" data-tab="changes" role="tab">Local Changes</button>
+  <button class="tab" id="tabLog" data-tab="log" role="tab">Log</button>
+</div>
+<div class="tab-body">
 <div class="layout" id="layout">
   <div class="left">
     <div class="vtoolbar">
@@ -84,6 +100,9 @@ export function startPanel(): void {
   </div>
   <div class="splitter" id="splitter"></div>
   <div class="right"><div id="diffPane"></div></div>
+</div>
+<div class="log-host" id="logHost" hidden></div>
+</div>
 </div>
 <style id="iconCss"></style>`;
 
@@ -252,7 +271,33 @@ export function startPanel(): void {
     applyLayout();
   }, persist);
 
+  // ---------------------------------------------------------------- tabs
+
+  let logView: LogView | null = null;
+
+  function showTab(tab: Tab, focus = false): void {
+    ui.tab = tab;
+    persist();
+    $('layout').hidden = tab !== 'changes';
+    $('logHost').hidden = tab !== 'log';
+    $('tabChanges').classList.toggle('on', tab === 'changes');
+    $('tabLog').classList.toggle('on', tab === 'log');
+    $('tabChanges').setAttribute('aria-selected', String(tab === 'changes'));
+    $('tabLog').setAttribute('aria-selected', String(tab === 'log'));
+    if (tab === 'log') {
+      logView ??= new LogView($('logHost'), ui.log, persist);
+      logView.show();
+      if (focus) logView.focus();
+    } else if (focus) {
+      tree.focus();
+    }
+  }
+
+  $('tabChanges').addEventListener('click', () => showTab('changes', true));
+  $('tabLog').addEventListener('click', () => showTab('log', true));
+
   document.addEventListener('keydown', (e) => {
+    if (ui.tab !== 'changes' && (e.key === 'F7' || e.key === 'F4')) return;
     if (e.key === 'F7') {
       e.preventDefault();
       if (e.shiftKey) diff.prev();
@@ -304,6 +349,10 @@ export function startPanel(): void {
 
   window.addEventListener('message', (e: MessageEvent<ToWebview>) => {
     const m = e.data;
+    if (m.type.startsWith('log')) {
+      logView?.onMessage(m);
+      return;
+    }
     switch (m.type) {
       case 'state':
         onState(m);
@@ -346,6 +395,7 @@ export function startPanel(): void {
         }
         break;
       case 'focusMessage':
+        showTab('changes');
         if (m.include) {
           includeOnly(m.include);
           if (state) tree.render();
@@ -363,4 +413,5 @@ export function startPanel(): void {
   renderAmend();
   diff.showEmpty('');
   post({ type: 'ready' });
+  showTab(ui.tab);
 }

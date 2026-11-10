@@ -15,6 +15,10 @@ export interface TreeHost {
   readonly ui: TreeUiState;
   persist(): void;
   checkboxes(): boolean;
+  /** False: files at the top level without "Changes N files" rows (files of a commit). */
+  showGroups?: boolean;
+  /** False: rows carry no context for the VS Code context menu (it is for working-tree changes). */
+  contextMenu?: boolean;
   isIncluded(f: FileEntry): boolean;
   setIncluded(files: FileEntry[], on: boolean): void;
   /** The user selected a row (or the selection moved to another row). */
@@ -24,6 +28,8 @@ export interface TreeHost {
   /** ⌥⌘A: put the selected unversioned files under version control. */
   onAddToVcs(files: FileEntry[]): void;
 }
+
+const NO_MENU = JSON.stringify({ preventDefaultContextMenuItems: true });
 
 export function filesOf(row: Row | undefined): FileEntry[] {
   if (!row) return [];
@@ -98,7 +104,7 @@ export class ChangesTree {
       this.el.innerHTML = `<div class="placeholder${this.placeholder.error ? ' error' : ''}">${esc(this.placeholder.text)}</div>`;
       return;
     }
-    this.rows = buildRows(this.files, ui.groupByDir, new Set(ui.collapsed));
+    this.rows = buildRows(this.files, ui.groupByDir, new Set(ui.collapsed), false, this.host.showGroups !== false);
     if (!this.rows.length) {
       this.el.innerHTML = '<div class="placeholder">No local changes</div>';
       return;
@@ -133,9 +139,11 @@ export class ChangesTree {
 
   collapseAll(): void {
     const ui = this.host.ui;
-    ui.collapsed = buildRows(this.files, ui.groupByDir, new Set(), true).filter((r) => r.kind !== 'file').map((r) => r.key);
+    const showGroups = this.host.showGroups !== false;
+    ui.collapsed = buildRows(this.files, ui.groupByDir, new Set(), true, showGroups)
+      .filter((r) => r.kind !== 'file').map((r) => r.key);
     const sel = this.selectedRow();
-    if (sel?.kind === 'file') ui.selected = `g:${sel.file.group}`;
+    if (sel?.kind === 'file' && showGroups) ui.selected = `g:${sel.file.group}`;
     this.host.persist();
     this.render();
   }
@@ -165,7 +173,8 @@ export class ChangesTree {
       const f = r.file;
       let hint = ui.groupByDir ? '' : dirname(f.path);
       if (f.kind === 'renamed' && f.origPath) hint += `${hint ? '  ' : ''}moved from ${f.origPath}`;
-      const ctx = JSON.stringify({ webviewSection: 'file', path: f.path, group: f.group, preventDefaultContextMenuItems: true });
+      const ctx = this.host.contextMenu === false ? NO_MENU
+        : JSON.stringify({ webviewSection: 'file', path: f.path, group: f.group, preventDefaultContextMenuItems: true });
       const check = checks ? `<span class="check ${this.host.isIncluded(f) ? 'on' : 'off'}" data-action="toggle"></span>` : '';
       return `<div class="row file kind-${f.kind}${sel}" data-key="${attr(r.key)}" style="--depth:${r.depth}" data-vscode-context="${attr(ctx)}" role="treeitem">`
         + `<span class="twisty"></span>${check}`
@@ -175,7 +184,7 @@ export class ChangesTree {
     const folder = r.kind === 'dir'
       ? iconHtml(r.expanded ? this.folderOpenIcon ?? this.folderIcon : this.folderIcon, r.expanded ? 'folder-opened' : 'folder')
       : '';
-    const ctx = JSON.stringify({
+    const ctx = this.host.contextMenu === false ? NO_MENU : JSON.stringify({
       webviewSection: 'node',
       nodeKind: r.kind,
       group: r.group,

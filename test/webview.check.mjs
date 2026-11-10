@@ -316,6 +316,154 @@ try {
   await evaluate(helpers);
   r = await evaluate(`(() => document.getElementById('legend').textContent)()`);
   check('dialog: default inclusion = all of Changes', r === '1 added, 4 modified, 1 deleted', r);
+
+  // ------------------------------------------------------------ Log tab
+  await open('log', 1600, 520);
+  await evaluate(helpers);
+  r = await evaluate(`(async () => {
+    await wait(100);
+    return {
+      tab: document.getElementById('tabLog').classList.contains('on'),
+      changesHidden: document.getElementById('layout').hidden,
+      rows: document.querySelectorAll('.commit-row').length,
+      loads: sent('logLoad').length,
+      refs: sent('logRefsRequest').length,
+      branches: [...document.querySelectorAll('#lgBranchTree .branch-row .name')].map((e) => e.textContent),
+      labels: [...document.querySelectorAll('.commit-row')].slice(0, 2).map((row) => row.querySelector('.c-refs')?.textContent),
+      lines: document.querySelectorAll('.commit-row .gl').length,
+      headRing: document.querySelectorAll('.commit-row .gh').length,
+    };
+  })()`);
+  check('log: opens on the Log tab it was left on', r.tab && r.changesHidden, r);
+  check('log: asks for refs and the first page once', r.loads === 1 && r.refs === 1, r);
+  check('log: renders only the visible rows (+ buffer)', r.rows > 15 && r.rows < 43, r.rows);
+  check('log: branches tree HEAD / Local / Remote', JSON.stringify(r.branches) === JSON.stringify(
+    ['HEAD (Current Branch)', 'Local', 'feature', 'log', 'master', 'Remote', 'origin', 'feature', 'log', 'master']), r.branches);
+  check('log: labels "origin & feature/log", "origin & master"', r.labels[0] === 'origin & feature/log' && r.labels[1] === 'origin & master', r.labels);
+  check('log: graph lines and the HEAD ring', r.lines > 20 && r.headRing === 1, r);
+
+  r = await evaluate(`(async () => {
+    document.querySelector('.commit-row[data-i="3"]').dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    await wait(200);
+    return {
+      sel: sent('logSelect').at(-1)?.hash,
+      files: document.querySelectorAll('#lgFiles .row.file').length,
+      info: document.getElementById('lgInfo').textContent,
+      selectedRow: document.querySelector('.commit-row.selected')?.dataset.i,
+    };
+  })()`);
+  check('log: clicking a commit asks for its details', r.sel?.startsWith('m1') && r.selectedRow === '3', r);
+  check('log: shows its files and details', r.files === 6 && r.info.includes('In 2 branches: master, origin/master') && r.info.startsWith('Merge branch'), r);
+
+  r = await evaluate(`(async () => {
+    const list = document.getElementById('lgList');
+    list.focus();
+    key(list, { key: 'ArrowDown' });
+    await wait(150);
+    const sel = sent('logSelect').at(-1).hash;
+    key(list, { key: 'd', code: 'KeyD', metaKey: true });
+    key(list, { key: 'Enter' });
+    await wait(150);
+    const file = [...document.querySelectorAll('#lgFiles .row.file')].find((f) => f.textContent.includes('apply_plan.py'));
+    file.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    const dt = new DataTransfer();
+    list.focus();
+    document.dispatchEvent(new ClipboardEvent('copy', { clipboardData: dt, bubbles: true, cancelable: true }));
+    return { sel, diffs: sent('logShowDiff'), copied: dt.getData('text/plain') };
+  })()`);
+  check('log: ↓ selects the next commit', r.sel?.startsWith('f2'), r.sel);
+  check('log: ⌘D and Enter open the diff window of the commit', r.diffs.length >= 2 && r.diffs[0].hash.startsWith('f2') && r.diffs[1].hash.startsWith('f2'), r.diffs);
+  check('log: double-click on a changed file opens it in the diff window', r.diffs.at(-1)?.path === 'packaging/apply_plan.py', r.diffs.at(-1));
+  check('log: ⌘C copies the selected hash', r.copied.startsWith('f2') && r.copied.length === 40, r.copied);
+
+  r = await evaluate(`(async () => {
+    const input = document.getElementById('lgText');
+    input.value = 'камер';
+    input.dispatchEvent(new Event('input'));
+    await wait(500);
+    const text = sent('logLoad').at(-1);
+    const dotsOnly = document.querySelectorAll('.commit-row .gl').length === 0;
+    document.getElementById('lgRegex').click();
+    await wait(50);
+    const regex = sent('logLoad').at(-1);
+    document.getElementById('lgf-user').click();
+    await wait(30);
+    const pick = sent('logPick').at(-1);
+    reply({ type: 'logPicked', kind: 'user', filter: { user: 'Other Dev' } });
+    await wait(80);
+    const userBtn = document.getElementById('lgf-user').textContent;
+    const user = sent('logLoad').at(-1);
+    document.querySelector('#lgf-user [data-clear]').click();
+    await wait(50);
+    const cleared = sent('logLoad').at(-1);
+    input.value = '';
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    input.dispatchEvent(new Event('input'));
+    await wait(500);
+    return { text, dotsOnly, regex, pick, userBtn, user, cleared, linesBack: document.querySelectorAll('.commit-row .gl').length };
+  })()`);
+  check('log: typing in "Text or hash" reloads with the text', r.text.filter.text === 'камер' && r.text.skip === 0, r.text);
+  check('log: a text filter draws dots only (parents aren’t in the list)', r.dotsOnly, r.dotsOnly);
+  check('log: .* reloads as a regex', r.regex.filter.regex === true, r.regex.filter);
+  check('log: User button asks for the user picker', r.pick?.kind === 'user', r.pick);
+  check('log: picked user shows on the button and filters', r.userBtn === 'User: Other Dev' && r.user.filter.user === 'Other Dev', r);
+  check('log: × clears the filter', r.cleared.filter.user === undefined, r.cleared.filter);
+  check('log: lines come back without filters', r.linesBack > 20, r.linesBack);
+
+  r = await evaluate(`(async () => {
+    const branchRow = (name, nth = 0) => [...document.querySelectorAll('#lgBranchTree .branch-row')].filter((row) => row.querySelector('.name').textContent === name)[nth];
+    branchRow('master').click();
+    await wait(200);
+    const revealed = sent('logSelect').at(-1).hash;
+    branchRow('master').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    await wait(80);
+    const filtered = sent('logLoad').at(-1).filter.branch;
+    const branchBtn = document.getElementById('lgf-branch').textContent;
+    const search = document.getElementById('lgBranchSearch');
+    search.value = 'log';
+    search.dispatchEvent(new Event('input'));
+    const found = [...document.querySelectorAll('#lgBranchTree .branch-row .name')].map((e) => e.textContent);
+    search.value = '';
+    search.dispatchEvent(new Event('input'));
+    const refsBefore = sent('logRefsRequest').length;
+    const loadsBefore = sent('logLoad').length;
+    reply({ type: 'logChanged' });
+    await wait(80);
+    return { revealed, filtered, branchBtn, found, refs: sent('logRefsRequest').length - refsBefore, loads: sent('logLoad').length - loadsBefore };
+  })()`);
+  check('log: clicking a branch goes to its commit', r.revealed?.startsWith('b1'), r.revealed);
+  check('log: double-clicking a branch filters by it', r.filtered === 'master' && r.branchBtn === 'Branch: master', r);
+  check('log: branch search keeps matching branches and their folders', JSON.stringify(r.found) === JSON.stringify(['Local', 'feature', 'log', 'Remote', 'origin', 'feature', 'log']), r.found);
+  check('log: logChanged reloads refs and commits', r.refs === 1 && r.loads === 1, r);
+
+  r = await evaluate(`(async () => {
+    const tree = document.getElementById('lgList');
+    tree.focus();
+    key(tree, { key: 'k', code: 'KeyK', metaKey: true });
+    document.getElementById('tabChanges').click();
+    await wait(50);
+    return { commit: sent('openCommit').length, changesVisible: !document.getElementById('layout').hidden, logHidden: document.getElementById('logHost').hidden };
+  })()`);
+  check('log: ⌘K still opens the commit dialog from the Log tab', r.commit === 1, r);
+  check('tabs: Local Changes tab switches back', r.changesVisible && r.logHidden, r);
+
+  // ------------------------------------------------------------ diff window of a commit
+  await open('diffwin', 1200, 760);
+  await evaluate(helpers);
+  r = await evaluate(`(async () => {
+    await wait(100);
+    const files = document.querySelectorAll('#dwTree .row.file').length;
+    const selected = document.querySelector('#dwTree .row.selected .name')?.textContent;
+    const requested = sent('requestDiff').at(-1)?.path;
+    document.getElementById('dwGroup').click();
+    await wait(400);
+    const prefs = sent('diffPrefs').at(-1)?.prefs;
+    key(document.getElementById('dwTree'), { key: 'Escape' });
+    return { files, selected, requested, prefs, cancel: sent('cancel').length, groups: document.querySelectorAll('#dwTree .row.dir').length };
+  })()`);
+  check('diff window: commit files, the asked one selected and shown', r.files === 6 && r.selected === 'distribute_cameras.py' && r.requested === 'packaging/distribute_cameras.py', r);
+  check('diff window: grouping toggles and is remembered', r.groups === 0 && r.prefs?.groupByDir === false, r);
+  check('diff window: Esc closes it', r.cancel === 1, r.cancel);
 } catch (e) {
   console.error(e);
   failures++;

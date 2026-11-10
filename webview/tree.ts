@@ -57,19 +57,23 @@ interface DirNode {
   all: FileEntry[];
 }
 
-export function buildRows(files: FileEntry[], groupByDir: boolean, collapsed: Set<string>, ignoreCollapsed = false): Row[] {
+/** `showGroups: false` puts the files at the top level, without "Changes N files" rows (commit files). */
+export function buildRows(
+  files: FileEntry[], groupByDir: boolean, collapsed: Set<string>, ignoreCollapsed = false, showGroups = true,
+): Row[] {
   const rows: Row[] = [];
+  const top = showGroups ? 1 : 0;
   for (const group of GROUP_ORDER) {
     const groupFiles = files.filter((f) => f.group === group);
     if (!groupFiles.length) continue;
     const key = `g:${group}`;
-    const expanded = ignoreCollapsed || !collapsed.has(key);
-    rows.push({ kind: 'group', key, group, label: GROUP_LABELS[group], depth: 0, expanded, files: groupFiles });
+    const expanded = ignoreCollapsed || !showGroups || !collapsed.has(key);
+    if (showGroups) rows.push({ kind: 'group', key, group, label: GROUP_LABELS[group], depth: 0, expanded, files: groupFiles });
     if (!expanded) continue;
     if (groupByDir) {
-      emitDir(buildTree(groupFiles), group, 1, rows, collapsed, ignoreCollapsed);
+      emitDir(buildTree(groupFiles), group, top, rows, collapsed, ignoreCollapsed);
     } else {
-      for (const f of [...groupFiles].sort(byName)) rows.push({ kind: 'file', key: fileKey(f.path), file: f, depth: 1 });
+      for (const f of [...groupFiles].sort(byName)) rows.push({ kind: 'file', key: fileKey(f.path), file: f, depth: top });
     }
   }
   return rows;
@@ -77,7 +81,7 @@ export function buildRows(files: FileEntry[], groupByDir: boolean, collapsed: Se
 
 /** All files in display order, ignoring collapsed nodes (used for ←/→ file navigation). */
 export function filesInOrder(files: FileEntry[], groupByDir: boolean): FileEntry[] {
-  return buildRows(files, groupByDir, new Set(), true)
+  return buildRows(files, groupByDir, new Set(), true, true)
     .filter((r): r is FileRow => r.kind === 'file')
     .map((r) => r.file);
 }

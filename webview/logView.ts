@@ -1,0 +1,804 @@
+// Log tab of the Git panel, like the Log of JetBrains IDEs: branches on the left, the commit graph in
+// the middle, the selected commit's changed files and details on the right.
+import type {
+  CommitDetails, FileEntry, IconRef, LogCommit, LogFilter, LogPickKind, RefsInfo, ToWebview,
+} from '../src/shared/protocol';
+import { ChangesTree } from './changesTree';
+import { $, attr, dragHandle, esc, icon, post, primaryMod, tb } from './dom';
+import { DOT_ROW, GraphBuilder, graphSvg, type GraphRow } from './graph';
+
+const PAGE = 1000;
+const ROW_HEIGHT = 24;
+
+export interface LogUiState {
+  branchesVisible: boolean;
+  branchesWidth: number;
+  detailsWidth: number;
+  /** Share of the details pane height taken by the changed files. */
+  filesShare: number;
+  filesGroupByDir: boolean;
+  /** Collapsed nodes of the Branches tree. */
+  branchesCollapsed: string[];
+  filter: LogFilter;
+}
+
+export const defaultLogUi = (): LogUiState => ({
+  branchesVisible: true,
+  branchesWidth: 240,
+  detailsWidth: 360,
+  filesShare: 0.55,
+  filesGroupByDir: true,
+  branchesCollapsed: [],
+  filter: { text: '', regex: false, matchCase: false },
+});
+
+interface BranchNode {
+  key: string;
+  label: string;
+  /** Revision a leaf stands for ("HEAD", "master", "origin/master"). */
+  ref?: string;
+  kind: 'head' | 'group' | 'remote' | 'folder' | 'branch';
+  current?: boolean;
+  favorite?: boolean;
+  children: BranchNode[];
+}
+
+interface BranchRow {
+  node: BranchNode;
+  depth: number;
+  expanded: boolean;
+}
+
+const dateFmt = new Intl.DateTimeFormat(undefined, { day: '2-digit', month: '2-digit', year: 'numeric' });
+const timeFmt = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' });
+const dateTime = (t: number) => `${dateFmt.format(t * 1000)}, ${timeFmt.format(t * 1000)}`;
+
+export class LogView {
+  private refs: RefsInfo | null = null;
+  private localNames = new Set<string>();
+  private remoteNames = new Set<string>();
+  private commits: LogCommit[] = [];
+  private rows: GraphRow[] = [];
+  private graph = new GraphBuilder();
+  private byHash = new Map<string, number>();
+  private hasMore = false;
+  private loading = false;
+  private requestSeq = 0;
+  private loadError: string | null = null;
+  private selected: string | null = null;
+  private selectTimer?: number;
+  private textTimer?: number;
+  private renderQueued = false;
+  private branchRows: BranchRow[] = [];
+  private selectedBranch: string | null = 'b:HEAD';
+  private details: { hash: string; details?: CommitDetails; files: FileEntry[]; error?: string; branches?: string[] } | null = null;
+  private readonly filesUi = { groupByDir: true, collapsed: [] as string[], selected: undefined as string | undefined };
+  private readonly filesTree: ChangesTree;
+  private readonly list: HTMLElement;
+  private started = false;
+  private scrollToTop = false;
+
+  constructor(private readonly host: HTMLElement, private readonly ui: LogUiState, private readonly persist: () => void) {
+    host.innerHTML = `
+<div class="log" id="lgRoot">
+  <div class="vtoolbar log-vtoolbar">
+    ${tb('lgToggleBranches', 'chevron-left', 'Hide Branches')}
+  </div>
+  <div class="log-branches" id="lgBranchesPane">
+    <div class="search-box"><span class="codicon codicon-search"></span><input id="lgBranchSearch" placeholder="Branch or tag" spellcheck="false"></div>
+    <div class="tree branch-tree" id="lgBranchTree" tabindex="0" role="tree" data-vscode-context='{"preventDefaultContextMenuItems":true}'></div>
+  </div>
+  <div class="splitter" id="lgSplitBranches"></div>
+  <div class="log-main">
+    <div class="log-toolbar">
+      <div class="search-box text-filter">
+        <span class="codicon codicon-search"></span>
+        <input id="lgText" placeholder="Text or hash" spellcheck="false">
+        <button class="toggle" id="lgRegex" title="Regex">.*</button>
+        <button class="toggle" id="lgCase" title="Match Case">Cc</button>
+      </div>
+      <button class="filter-btn" id="lgf-branch" data-kind="branch"></button>
+      <button class="filter-btn" id="lgf-user" data-kind="user"></button>
+      <button class="filter-btn" id="lgf-date" data-kind="date"></button>
+      <button class="filter-btn" id="lgf-paths" data-kind="paths"></button>
+      <span class="spacer"></span>
+      ${tb('lgRefresh', 'refresh', 'Refresh')}
+    </div>
+    <div class="commit-list" id="lgList" tabindex="0" role="listbox" data-vscode-context='{"preventDefaultContextMenuItems":true}'>
+      <div class="commit-spacer" id="lgSpacer"></div>
+      <div class="commit-rows" id="lgRows"></div>
+      <div class="placeholder commit-empty" id="lgEmpty" hidden></div>
+    </div>
+  </div>
+  <div class="splitter" id="lgSplitDetails"></div>
+  <div class="log-details" id="lgDetails">
+    <div class="details-toolbar">
+      ${tb('lgShowDiff', 'diff', 'Show Diff (⌘D)')}
+      <span class="spacer"></span>
+      ${tb('lgGroup', 'list-tree', 'Group by Directory')}
+      ${tb('lgExpand', 'expand-all', 'Expand All')}
+      ${tb('lgCollapse', 'collapse-all', 'Collapse All')}
+    </div>
+    <div class="details-files">
+      <div class="tree commit-files" id="lgFiles" tabindex="0" role="tree" data-vscode-context='{"preventDefaultContextMenuItems":true}'></div>
+      <div class="placeholder details-empty" id="lgFilesEmpty">Select commit to view changes</div>
+    </div>
+    <div class="hsplitter" id="lgSplitInfo"></div>
+    <div class="commit-info" id="lgInfo"><div class="placeholder">Commit details</div></div>
+  </div>
+</div>
+<style id="lgIconCss"></style>`;
+
+    this.list = $('lgList');
+    this.filesUi.groupByDir = ui.filesGroupByDir;
+    this.filesTree = new ChangesTree($('lgFiles'), {
+      ui: this.filesUi,
+      persist: () => {
+        ui.filesGroupByDir = this.filesUi.groupByDir;
+        persist();
+      },
+      checkboxes: () => false,
+      showGroups: false,
+      contextMenu: false,
+      isIncluded: () => false,
+      setIncluded: () => {},
+      onSelect: () => {},
+      onOpen: (f) => this.showDiff(f.path),
+      onRollback: () => {},
+      onAddToVcs: () => {},
+    });
+
+    this.bindToolbar();
+    this.bindList();
+    this.bindBranches();
+    this.bindSplitters();
+    this.applyLayout();
+    this.syncFilterUi();
+  }
+
+  /** The tab became visible: load on the first time. */
+  show(): void {
+    if (!this.started) {
+      this.started = true;
+      post({ type: 'logRefsRequest' });
+      this.reload();
+    }
+    requestAnimationFrame(() => this.render());
+  }
+
+  focus(): void {
+    this.list.focus();
+  }
+
+  /** Handles the Log's messages; false for anything else. */
+  onMessage(m: ToWebview): boolean {
+    switch (m.type) {
+      case 'logRefs':
+        this.refs = m.refs;
+        this.localNames = new Set(m.refs.local.map((b) => b.name));
+        this.remoteNames = new Set(m.refs.remote.map((b) => b.name));
+        this.renderBranches();
+        this.render();
+        return true;
+      case 'logCommits':
+        this.onCommits(m);
+        return true;
+      case 'logChanged':
+        if (this.started) {
+          post({ type: 'logRefsRequest' });
+          this.reload();
+        }
+        return true;
+      case 'logDetails':
+        if (m.hash !== this.selected) return true;
+        $('lgIconCss').textContent = m.iconCss;
+        this.details = { hash: m.hash, details: m.details, files: m.files, error: m.error };
+        this.renderDetails(m.folderIcon, m.folderOpenIcon);
+        return true;
+      case 'logContains':
+        if (this.details?.hash === m.hash) {
+          this.details.branches = m.branches;
+          this.renderInfo();
+        }
+        return true;
+      case 'logPicked':
+        Object.assign(this.ui.filter, m.filter);
+        this.persist();
+        this.syncFilterUi();
+        this.reload(true);
+        return true;
+      default:
+        return false;
+    }
+  }
+
+  // ---------------------------------------------------------------- loading
+
+  /** `fromTop`: the filters changed, so start at the newest commit; otherwise keep the scroll position. */
+  private reload(fromTop = false): void {
+    this.scrollToTop = fromTop;
+    this.requestSeq++;
+    this.loading = true;
+    this.loadError = null;
+    post({ type: 'logLoad', requestId: this.requestSeq, filter: this.filterCopy(), skip: 0, count: PAGE });
+  }
+
+  private loadMore(): void {
+    if (this.loading || !this.hasMore) return;
+    this.loading = true;
+    post({ type: 'logLoad', requestId: this.requestSeq, filter: this.filterCopy(), skip: this.commits.length, count: PAGE });
+  }
+
+  /** A snapshot: the filter object keeps changing while a request is on its way. */
+  private filterCopy(): LogFilter {
+    const f = this.ui.filter;
+    return { ...f, paths: f.paths && [...f.paths] };
+  }
+
+  /** Text, user, date and path filters leave most parents out of the list: no lines then. */
+  private filtered(): boolean {
+    const f = this.ui.filter;
+    return !!(f.text.trim() || f.user || f.since || f.until || f.paths?.length);
+  }
+
+  private onCommits(m: Extract<ToWebview, { type: 'logCommits' }>): void {
+    if (m.requestId !== this.requestSeq) return;
+    this.loading = false;
+    this.loadError = m.error ?? null;
+    if (m.skip === 0) {
+      this.commits = [];
+      this.rows = [];
+      this.byHash.clear();
+      this.graph = new GraphBuilder();
+    } else if (m.skip !== this.commits.length) {
+      return; // a stale page
+    }
+    const dots = this.filtered();
+    for (const c of m.commits) {
+      this.byHash.set(c.hash, this.commits.length);
+      this.commits.push(c);
+      this.rows.push(dots ? DOT_ROW : this.graph.add(c.hash, c.parents));
+    }
+    this.hasMore = m.hasMore;
+    $('lgSpacer').style.height = `${this.commits.length * ROW_HEIGHT}px`;
+    if (m.skip === 0 && this.scrollToTop) this.list.scrollTop = 0;
+    if (m.skip === 0 && this.selected && !this.byHash.has(this.selected)) this.clearSelection();
+    else if (m.skip === 0 && this.selected) post({ type: 'logSelect', hash: this.selected }); // refresh details
+    this.render();
+  }
+
+  // ---------------------------------------------------------------- commit list
+
+  private render(): void {
+    const list = this.list;
+    const empty = $('lgEmpty');
+    if (!this.commits.length) {
+      $('lgRows').innerHTML = '';
+      empty.hidden = this.loading && !this.loadError;
+      empty.classList.toggle('error', !!this.loadError);
+      empty.textContent = this.loadError ?? (this.filtered() || this.ui.filter.branch ? 'No commits matching the filters' : 'No commits yet');
+      return;
+    }
+    empty.hidden = true;
+    const height = list.clientHeight || 400;
+    const first = Math.max(0, Math.floor(list.scrollTop / ROW_HEIGHT) - 10);
+    const last = Math.min(this.commits.length, Math.ceil((list.scrollTop + height) / ROW_HEIGHT) + 10);
+    const rowsEl = $('lgRows');
+    rowsEl.style.transform = `translateY(${first * ROW_HEIGHT}px)`;
+    const headHash = this.refs?.head.hash;
+    const html: string[] = [];
+    for (let i = first; i < last; i++) {
+      const c = this.commits[i];
+      const sel = c.hash === this.selected ? ' selected' : '';
+      const ctx = JSON.stringify({ webviewSection: 'commit', hash: c.hash, preventDefaultContextMenuItems: true });
+      html.push(`<div class="commit-row${sel}" data-i="${i}" role="option" data-vscode-context="${attr(ctx)}">`
+        + `<span class="c-graph">${graphSvg(this.rows[i], ROW_HEIGHT, c.hash === headHash)}</span>`
+        + `<span class="c-subject" title="${attr(c.subject)}">${esc(c.subject)}</span>`
+        + this.refLabels(c)
+        + `<span class="c-author" title="${attr(`${c.author} <${c.email}>`)}">${esc(c.author)}</span>`
+        + `<span class="c-date">${dateTime(c.time)}</span></div>`);
+    }
+    rowsEl.innerHTML = html.join('');
+    if (this.hasMore && last > this.commits.length - 200) this.loadMore();
+  }
+
+  private queueRender(): void {
+    if (this.renderQueued) return;
+    this.renderQueued = true;
+    requestAnimationFrame(() => {
+      this.renderQueued = false;
+      this.render();
+    });
+  }
+
+  /** Branch and tag labels like JetBrains: "origin & master" when both point at the commit. */
+  private refLabels(c: LogCommit): string {
+    if (!c.refs.length) return '';
+    const local: string[] = [];
+    const remote: string[] = [];
+    const tags: string[] = [];
+    let current: string | null = null;
+    for (const d of c.refs) {
+      if (d.startsWith('HEAD -> ')) {
+        current = d.slice(8);
+        local.push(current);
+      } else if (d.startsWith('tag: ')) tags.push(d.slice(5));
+      else if (d === 'HEAD' || d.endsWith('/HEAD')) continue;
+      else if (this.remoteNames.has(d) || (!this.localNames.has(d) && d.includes('/'))) remote.push(d);
+      else local.push(d);
+    }
+    const parts: string[] = [];
+    const usedRemote = new Set<string>();
+    for (const name of local) {
+      const tracking = remote.filter((r) => r.slice(r.indexOf('/') + 1) === name);
+      tracking.forEach((r) => usedRemote.add(r));
+      const remotes = tracking.map((r) => r.slice(0, r.indexOf('/')));
+      const icons = `<span class="ref-icon local${name === current ? ' current' : ''}">${icon('tag')}</span>`
+        + (remotes.length ? `<span class="ref-icon remote">${icon('tag')}</span>` : '');
+      parts.push(`<span class="ref">${icons}<span class="ref-name">${esc([...remotes, name].join(' & '))}</span></span>`);
+    }
+    for (const r of remote) {
+      if (!usedRemote.has(r)) parts.push(`<span class="ref"><span class="ref-icon remote">${icon('tag')}</span><span class="ref-name">${esc(r)}</span></span>`);
+    }
+    for (const t of tags) parts.push(`<span class="ref"><span class="ref-icon tagged">${icon('tag')}</span><span class="ref-name">${esc(t)}</span></span>`);
+    return `<span class="c-refs">${parts.join('')}</span>`;
+  }
+
+  private bindList(): void {
+    const list = this.list;
+    list.addEventListener('scroll', () => this.queueRender());
+    new ResizeObserver(() => this.queueRender()).observe(list);
+    const rowAt = (target: EventTarget | null) => {
+      const el = (target as HTMLElement | null)?.closest<HTMLElement>('.commit-row');
+      return el ? Number(el.dataset.i) : -1;
+    };
+    list.addEventListener('mousedown', (e) => {
+      const i = rowAt(e.target);
+      if (i >= 0 && e.button === 0) this.selectIndex(i);
+    });
+    list.addEventListener('contextmenu', (e) => {
+      const i = rowAt(e.target);
+      if (i >= 0 && this.commits[i].hash !== this.selected) this.selectIndex(i);
+    });
+    list.addEventListener('dblclick', (e) => {
+      if (rowAt(e.target) >= 0) this.showDiff();
+    });
+    list.addEventListener('keydown', (e) => {
+      const i = this.selected ? this.byHash.get(this.selected) ?? -1 : -1;
+      const page = Math.max(1, Math.floor(list.clientHeight / ROW_HEIGHT) - 1);
+      let next = -2;
+      if (e.key === 'ArrowDown') next = i + 1;
+      else if (e.key === 'ArrowUp') next = Math.max(0, i - 1);
+      else if (e.key === 'PageDown') next = i + page;
+      else if (e.key === 'PageUp') next = Math.max(0, i - page);
+      else if (e.key === 'Home') next = 0;
+      else if (e.key === 'End') next = this.commits.length - 1;
+      else if (e.key === 'Enter' || (primaryMod(e) && e.code === 'KeyD')) {
+        e.preventDefault();
+        e.stopPropagation();
+        this.showDiff();
+        return;
+      }
+      if (next === -2 || !this.commits.length) return;
+      e.preventDefault();
+      this.selectIndex(Math.min(this.commits.length - 1, Math.max(0, next)), true);
+    });
+    // ⌘C on a selected commit copies its hash (JetBrains: Copy Revision Number).
+    document.addEventListener('copy', (e) => {
+      if (document.activeElement !== list || !this.selected) return;
+      e.clipboardData?.setData('text/plain', this.selected);
+      e.preventDefault();
+    });
+  }
+
+  private selectIndex(i: number, reveal = false): void {
+    const c = this.commits[i];
+    if (!c) return;
+    this.selected = c.hash;
+    this.list.querySelectorAll('.commit-row.selected').forEach((el) => el.classList.remove('selected'));
+    this.list.querySelector(`.commit-row[data-i="${i}"]`)?.classList.add('selected');
+    if (reveal) {
+      const top = i * ROW_HEIGHT;
+      if (top < this.list.scrollTop) this.list.scrollTop = top;
+      else if (top + ROW_HEIGHT > this.list.scrollTop + this.list.clientHeight) this.list.scrollTop = top + ROW_HEIGHT - this.list.clientHeight;
+    }
+    this.details = { hash: c.hash, files: [] };
+    this.renderDetailsLoading(c);
+    clearTimeout(this.selectTimer);
+    this.selectTimer = window.setTimeout(() => post({ type: 'logSelect', hash: c.hash }), 60);
+  }
+
+  private clearSelection(): void {
+    this.selected = null;
+    this.details = null;
+    this.filesTree.setData([], undefined, undefined, 0);
+    this.filesTree.render();
+    $('lgFilesEmpty').hidden = false;
+    $('lgFilesEmpty').textContent = 'Select commit to view changes';
+    $('lgInfo').innerHTML = '<div class="placeholder">Commit details</div>';
+  }
+
+  /** Scrolls to a commit and selects it (a branch picked in the Branches pane). */
+  private reveal(hash: string): boolean {
+    const i = this.byHash.get(hash);
+    if (i === undefined) return false;
+    this.list.scrollTop = Math.max(0, i * ROW_HEIGHT - this.list.clientHeight / 3);
+    this.selectIndex(i);
+    this.render();
+    return true;
+  }
+
+  /** The diff window for the selected commit, at the given file or the one selected in its files. */
+  private showDiff(path?: string): void {
+    const hash = this.selected;
+    if (!hash) return;
+    const row = this.filesTree.selectedRow();
+    post({ type: 'logShowDiff', hash, path: path ?? (row?.kind === 'file' ? row.file.path : undefined) });
+  }
+
+  // ---------------------------------------------------------------- details
+
+  private renderDetailsLoading(c: LogCommit): void {
+    this.filesTree.setData([], undefined, undefined, 0);
+    this.filesTree.render();
+    $('lgFilesEmpty').hidden = false;
+    $('lgFilesEmpty').textContent = 'Loading…';
+    this.renderInfoFor(c.subject, c.hash, c.author, c.email, c.time);
+  }
+
+  private renderDetails(folderIcon: IconRef | undefined, folderOpenIcon: IconRef | undefined): void {
+    const d = this.details;
+    if (!d) return;
+    if (d.error) {
+      $('lgFilesEmpty').hidden = false;
+      $('lgFilesEmpty').textContent = d.error;
+      return;
+    }
+    this.filesUi.selected = undefined;
+    this.filesUi.collapsed = [];
+    this.filesTree.setData(d.files, folderIcon, folderOpenIcon, 0);
+    this.filesTree.render();
+    $('lgFilesEmpty').hidden = d.files.length > 0;
+    $('lgFilesEmpty').textContent = d.files.length ? '' : 'No changes';
+    this.renderInfo();
+  }
+
+  private renderInfo(): void {
+    const d = this.details?.details;
+    if (!d) return;
+    this.renderInfoFor(d.message, d.hash, d.author, d.email, d.time, d);
+  }
+
+  private renderInfoFor(message: string, hash: string, author: string, email: string, time: number, d?: CommitDetails): void {
+    const when = (t: number) => `${dateFmt.format(t * 1000)} at ${timeFmt.format(t * 1000)}`;
+    const [subject, ...rest] = message.split('\n');
+    const body = rest.join('\n').replace(/^\n+/, '');
+    let html = `<div class="ci-subject">${esc(subject)}</div>`;
+    if (body) html += `<div class="ci-body">${esc(body)}</div>`;
+    html += `<div class="ci-meta"><span class="ci-hash" title="${attr(hash)}">${esc(hash.slice(0, 8))}</span> ${esc(author)} <span class="ci-email">&lt;${esc(email)}&gt;</span> on ${when(time)}</div>`;
+    if (d && (d.committer !== d.author || d.committerTime !== d.time)) {
+      html += `<div class="ci-meta">committed by ${esc(d.committer)} <span class="ci-email">&lt;${esc(d.committerEmail)}&gt;</span> on ${when(d.committerTime)}</div>`;
+    }
+    const branches = this.details?.hash === hash ? this.details.branches : undefined;
+    if (branches) {
+      const n = branches.length;
+      html += `<div class="ci-branches">${n ? `In ${n} branch${n === 1 ? '' : 'es'}: ${esc(branches.join(', '))}` : 'Not in any branch'}</div>`;
+    }
+    $('lgInfo').innerHTML = html;
+  }
+
+  // ---------------------------------------------------------------- toolbar and filters
+
+  private bindToolbar(): void {
+    const text = $<HTMLInputElement>('lgText');
+    text.value = this.ui.filter.text;
+    text.addEventListener('input', () => {
+      this.ui.filter.text = text.value;
+      this.persist();
+      clearTimeout(this.textTimer);
+      this.textTimer = window.setTimeout(() => this.reload(true), 350);
+    });
+    text.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        clearTimeout(this.textTimer);
+        this.reload(true);
+      } else if (e.key === 'Escape' && text.value) {
+        e.preventDefault();
+        text.value = '';
+        this.ui.filter.text = '';
+        this.persist();
+        this.reload(true);
+      } else if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        this.list.focus();
+      }
+    });
+    for (const [id, key] of [['lgRegex', 'regex'], ['lgCase', 'matchCase']] as const) {
+      $(id).addEventListener('click', () => {
+        this.ui.filter[key] = !this.ui.filter[key];
+        this.persist();
+        this.syncFilterUi();
+        if (this.ui.filter.text.trim()) this.reload(true);
+      });
+    }
+    for (const kind of ['branch', 'user', 'date', 'paths'] as const) {
+      $(`lgf-${kind}`).addEventListener('click', (e) => {
+        if ((e.target as HTMLElement).closest('[data-clear]')) {
+          this.clearFilter(kind);
+          return;
+        }
+        post({ type: 'logPick', kind, filter: this.filterCopy() });
+      });
+    }
+    $('lgRefresh').addEventListener('click', () => {
+      post({ type: 'logRefsRequest' });
+      this.reload();
+    });
+    $('lgToggleBranches').addEventListener('click', () => {
+      this.ui.branchesVisible = !this.ui.branchesVisible;
+      this.persist();
+      this.applyLayout();
+    });
+    $('lgShowDiff').addEventListener('click', () => this.showDiff());
+    $('lgGroup').addEventListener('click', () => {
+      this.filesUi.groupByDir = !this.filesUi.groupByDir;
+      this.ui.filesGroupByDir = this.filesUi.groupByDir;
+      this.persist();
+      this.applyLayout();
+      this.filesTree.render();
+    });
+    $('lgExpand').addEventListener('click', () => this.filesTree.expandAll());
+    $('lgCollapse').addEventListener('click', () => this.filesTree.collapseAll());
+    $('lgFiles').addEventListener('keydown', (e) => {
+      if (primaryMod(e) && e.code === 'KeyD') {
+        e.preventDefault();
+        e.stopPropagation();
+        this.showDiff();
+      }
+    });
+  }
+
+  private clearFilter(kind: LogPickKind): void {
+    const f = this.ui.filter;
+    if (kind === 'branch') f.branch = undefined;
+    else if (kind === 'user') f.user = undefined;
+    else if (kind === 'date') {
+      f.since = undefined;
+      f.until = undefined;
+      f.dateLabel = undefined;
+    } else f.paths = undefined;
+    this.persist();
+    this.syncFilterUi();
+    this.reload(true);
+  }
+
+  private syncFilterUi(): void {
+    const f = this.ui.filter;
+    $('lgRegex').classList.toggle('on', f.regex);
+    $('lgCase').classList.toggle('on', f.matchCase);
+    const label = (kind: LogPickKind, name: string, value: string | undefined) => {
+      const el = $(`lgf-${kind}`);
+      el.classList.toggle('set', !!value);
+      el.title = value ? `${name}: ${value}` : `Filter by ${name}`;
+      el.innerHTML = value
+        ? `${esc(name)}: <span class="value">${esc(value)}</span><span class="clear" data-clear title="Clear">${icon('close')}</span>`
+        : `${esc(name)}${icon('chevron-down')}`;
+    };
+    label('branch', 'Branch', f.branch === 'HEAD' ? 'HEAD' : f.branch);
+    label('user', 'User', f.user);
+    label('date', 'Date', f.dateLabel ?? f.since);
+    label('paths', 'Paths', f.paths?.join(', '));
+    this.markBranchFilter();
+  }
+
+  // ---------------------------------------------------------------- branches pane
+
+  private buildBranchTree(): BranchNode[] {
+    const refs = this.refs;
+    if (!refs) return [];
+    const favorite = (name: string) => /^(master|main)$/.test(name.slice(name.lastIndexOf('/') + 1));
+    const folderize = (prefix: string, names: Array<{ name: string; ref: string }>, current?: string | null) => {
+      const root: BranchNode[] = [];
+      for (const { name, ref } of names) {
+        const parts = name.split('/');
+        let level = root;
+        let path = prefix;
+        for (const part of parts.slice(0, -1)) {
+          path += `/${part}`;
+          let folder = level.find((n) => n.kind === 'folder' && n.label === part);
+          if (!folder) {
+            folder = { key: path, label: part, kind: 'folder', children: [] };
+            level.push(folder);
+          }
+          level = folder.children;
+        }
+        level.push({
+          key: `b:${ref}`, label: parts[parts.length - 1], ref, kind: 'branch',
+          current: ref === current, favorite: favorite(ref), children: [],
+        });
+      }
+      const sort = (nodes: BranchNode[]) => {
+        nodes.sort((a, b) => Number(b.kind === 'folder') - Number(a.kind === 'folder')
+          || Number(!!b.favorite) - Number(!!a.favorite) || a.label.localeCompare(b.label));
+        nodes.forEach((n) => sort(n.children));
+      };
+      sort(root);
+      return root;
+    };
+    const remotes = new Map<string, Array<{ name: string; ref: string }>>();
+    for (const b of refs.remote) {
+      const slash = b.name.indexOf('/');
+      const remote = b.name.slice(0, slash);
+      if (!remotes.has(remote)) remotes.set(remote, []);
+      remotes.get(remote)!.push({ name: b.name.slice(slash + 1), ref: b.name });
+    }
+    const nodes: BranchNode[] = [
+      { key: 'b:HEAD', label: 'HEAD (Current Branch)', ref: 'HEAD', kind: 'head', children: [] },
+      {
+        key: 'local', label: 'Local', kind: 'group',
+        children: folderize('local', refs.local.map((b) => ({ name: b.name, ref: b.name })), refs.head.branch),
+      },
+    ];
+    if (remotes.size) {
+      nodes.push({
+        key: 'remote', label: 'Remote', kind: 'group',
+        children: [...remotes.keys()].sort().map((r) => ({
+          key: `remote/${r}`, label: r, kind: 'remote' as const, children: folderize(`remote/${r}`, remotes.get(r)!),
+        })),
+      });
+    }
+    return nodes;
+  }
+
+  private renderBranches(): void {
+    const query = $<HTMLInputElement>('lgBranchSearch').value.trim().toLowerCase();
+    const collapsed = new Set(this.ui.branchesCollapsed);
+    const rows: BranchRow[] = [];
+    const matches = (n: BranchNode): boolean =>
+      !query || (!!n.ref && n.kind !== 'head' && n.ref.toLowerCase().includes(query)) || n.children.some(matches);
+    const walk = (nodes: BranchNode[], depth: number) => {
+      for (const n of nodes) {
+        if (!matches(n)) continue;
+        const expanded = !!query || !collapsed.has(n.key);
+        rows.push({ node: n, depth, expanded });
+        if (n.children.length && expanded) walk(n.children, depth + 1);
+      }
+    };
+    walk(this.buildBranchTree(), 0);
+    this.branchRows = rows;
+    const html = rows.map(({ node: n, depth, expanded }) => {
+      const sel = n.key === this.selectedBranch ? ' selected' : '';
+      const filtered = n.ref && n.ref === (this.ui.filter.branch ?? '') ? ' filtered' : '';
+      const twisty = n.children.length
+        ? `<span class="twisty codicon codicon-chevron-${expanded ? 'down' : 'right'}" data-action="twisty"></span>`
+        : '<span class="twisty"></span>';
+      let mark = '';
+      if (n.kind === 'remote' || n.kind === 'folder') mark = `<span class="icon codicon codicon-folder"></span>`;
+      else if (n.current) mark = `<span class="icon ref-icon local current">${icon('tag')}</span>`;
+      else if (n.favorite) mark = `<span class="icon ref-icon favorite">${icon('star-full')}</span>`;
+      else if (n.kind === 'branch') mark = '<span class="icon"></span>';
+      return `<div class="row branch-row kind-${n.kind}${sel}${filtered}" data-key="${attr(n.key)}" style="--depth:${depth}" role="treeitem">`
+        + `${twisty}${mark}<span class="name">${esc(n.label)}</span></div>`;
+    });
+    $('lgBranchTree').innerHTML = html.join('') || '<div class="placeholder small">No branches</div>';
+  }
+
+  private markBranchFilter(): void {
+    if (this.refs) this.renderBranches();
+  }
+
+  private bindBranches(): void {
+    const tree = $('lgBranchTree');
+    const search = $<HTMLInputElement>('lgBranchSearch');
+    search.addEventListener('input', () => this.renderBranches());
+    search.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        tree.focus();
+        const first = this.branchRows.find((r) => r.node.ref);
+        if (first) this.selectBranch(first.node.key);
+      } else if (e.key === 'Escape' && search.value) {
+        e.preventDefault();
+        search.value = '';
+        this.renderBranches();
+      }
+    });
+    const rowOf = (target: EventTarget | null) => {
+      const el = (target as HTMLElement | null)?.closest<HTMLElement>('.branch-row');
+      return el ? this.branchRows.find((r) => r.node.key === el.dataset.key) : undefined;
+    };
+    tree.addEventListener('click', (e) => {
+      const row = rowOf(e.target);
+      if (!row) return;
+      if ((e.target as HTMLElement).closest('[data-action="twisty"]')) this.toggleBranchNode(row);
+      else this.selectBranch(row.node.key);
+    });
+    tree.addEventListener('dblclick', (e) => {
+      const row = rowOf(e.target);
+      if (!row) return;
+      if (row.node.ref) this.filterByBranch(row.node.ref);
+      else this.toggleBranchNode(row);
+    });
+    tree.addEventListener('keydown', (e) => {
+      const i = this.branchRows.findIndex((r) => r.node.key === this.selectedBranch);
+      const row = this.branchRows[i];
+      let handled = true;
+      if (e.key === 'ArrowDown') this.selectBranch(this.branchRows[Math.min(this.branchRows.length - 1, i + 1)]?.node.key);
+      else if (e.key === 'ArrowUp') this.selectBranch(this.branchRows[Math.max(0, i - 1)]?.node.key);
+      else if (e.key === 'ArrowRight' && row && row.node.children.length && !row.expanded) this.toggleBranchNode(row);
+      else if (e.key === 'ArrowLeft' && row && row.node.children.length && row.expanded) this.toggleBranchNode(row);
+      else if (e.key === 'Enter' && row?.node.ref) this.filterByBranch(row.node.ref);
+      else handled = false;
+      if (handled) e.preventDefault();
+    });
+  }
+
+  private toggleBranchNode(row: BranchRow): void {
+    const set = new Set(this.ui.branchesCollapsed);
+    if (row.expanded) set.add(row.node.key);
+    else set.delete(row.node.key);
+    this.ui.branchesCollapsed = [...set];
+    this.persist();
+    this.renderBranches();
+  }
+
+  /** Selecting a branch shows where it is in the log (JetBrains: navigate to the branch head). */
+  private selectBranch(key: string | undefined): void {
+    if (!key) return;
+    this.selectedBranch = key;
+    this.renderBranches();
+    $('lgBranchTree').querySelector('.branch-row.selected')?.scrollIntoView({ block: 'nearest' });
+    const node = this.branchRows.find((r) => r.node.key === key)?.node;
+    const refs = this.refs;
+    if (!node?.ref || !refs) return;
+    const hash = node.ref === 'HEAD' ? refs.head.hash
+      : [...refs.local, ...refs.remote].find((b) => b.name === node.ref)?.hash;
+    if (hash) this.reveal(hash);
+  }
+
+  /** Double-click or Enter on a branch: show only its history (the Branch filter). */
+  private filterByBranch(ref: string): void {
+    this.ui.filter.branch = ref;
+    this.persist();
+    this.syncFilterUi();
+    this.reload(true);
+  }
+
+  // ---------------------------------------------------------------- layout
+
+  private applyLayout(): void {
+    const root = $('lgRoot');
+    root.style.setProperty('--branches-width', `${this.ui.branchesWidth}px`);
+    root.style.setProperty('--details-width', `${this.ui.detailsWidth}px`);
+    root.style.setProperty('--files-share', String(this.ui.filesShare));
+    root.classList.toggle('no-branches', !this.ui.branchesVisible);
+    const toggle = $('lgToggleBranches');
+    toggle.innerHTML = icon(this.ui.branchesVisible ? 'chevron-left' : 'chevron-right');
+    toggle.title = this.ui.branchesVisible ? 'Hide Branches' : 'Show Branches';
+    $('lgGroup').classList.toggle('on', this.filesUi.groupByDir);
+  }
+
+  private bindSplitters(): void {
+    let start = 0;
+    dragHandle($('lgSplitBranches'), () => {
+      start = this.ui.branchesWidth;
+    }, (dx) => {
+      this.ui.branchesWidth = Math.max(140, Math.min(window.innerWidth * 0.45, start + dx));
+      this.applyLayout();
+    }, this.persist);
+    dragHandle($('lgSplitDetails'), () => {
+      start = this.ui.detailsWidth;
+    }, (dx) => {
+      this.ui.detailsWidth = Math.max(200, Math.min(window.innerWidth * 0.6, start - dx));
+      this.applyLayout();
+    }, this.persist);
+    let height = 1;
+    dragHandle($('lgSplitInfo'), () => {
+      start = this.ui.filesShare;
+      height = $('lgDetails').clientHeight || 1;
+    }, (_dx, dy) => {
+      this.ui.filesShare = Math.max(0.15, Math.min(0.85, start + dy / height));
+      this.applyLayout();
+    }, this.persist);
+  }
+}
