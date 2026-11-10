@@ -30,6 +30,8 @@ function makeWorkspace(dir) {
   fs.writeFileSync(path.join(dir, 'a.txt'), 'a\nb\n');
   fs.writeFileSync(path.join(dir, 'new.txt'), 'new\n');
   fs.writeFileSync(path.join(dir, 'junk.log'), 'junk\n');
+  fs.writeFileSync(path.join(dir, 'm1.txt'), 'm1\n');
+  fs.writeFileSync(path.join(dir, 'm2.txt'), 'm2\n');
   return dir;
 }
 

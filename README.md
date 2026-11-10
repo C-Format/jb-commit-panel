@@ -18,6 +18,8 @@ The **Commit Changes** dialog opens above the whole window. Drag it by its title
 
 Exactly the checked files are committed, whatever is staged in the index.
 
+Select several files with Shift-click or ⌘-click: Commit, Rollback, Add to VCS, Delete, Jump to Source and Copy Path then work on all of them, and Space checks or unchecks them together.
+
 The context menu of a file also has Rollback…, Show Diff in Editor, Jump to Source, Copy Path, Reveal in Finder / Explorer, **Add to VCS** for unversioned files, **Add to .gitignore** and **Delete…** (moves the file to the trash).
 
 Prefer the commit form inside the panel? Turn on **Use non-modal commit interface** (`jbCommitPanel.nonModalCommit`). Quick way to the setting: the panel's "…" menu → Open Settings.
@@ -45,10 +47,12 @@ On Windows and Linux use Ctrl instead of ⌘ and Alt instead of ⌥.
 | Git panel | ⌘K | Commit…: the dialog with the selected files |
 | Git panel | ⌥⌘K | The same, with Commit and Push… as the default button |
 | Changes list | ↑ ↓ ← → | Move, collapse, expand |
+| Changes list | Shift+↑ ↓, ⌘A | Extend the selection, select all |
 | Changes list | Space | Check or uncheck (in the dialog and in the non-modal mode) |
 | Changes list | Enter, F4, double-click | Open the file |
 | Changes list | ⌥⌘Z | Rollback… |
 | Changes list | ⌥⌘A | Add to VCS (unversioned files) |
+| Changes list | Delete | Delete… the selected files |
 | Commit dialog | ⌘Enter | Commit |
 | Commit dialog | ⌥⌘K | Commit and Push |
 | Commit dialog | Esc or a click outside | Cancel; the message is kept for next time |

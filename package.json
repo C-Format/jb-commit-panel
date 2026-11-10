@@ -2,7 +2,7 @@
   "name": "jb-commit-panel",
   "displayName": "JB Commit Panel",
   "description": "JetBrains-style Git tool window: Local Changes with the diff in the panel, a Commit Changes dialog, and a Log with the commit graph, branches and filters.",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "publisher": "DrFormat",
   "license": "MIT",
   "icon": "resources/icon.png",
@@ -150,9 +150,9 @@
         { "command": "jbCommitPanel.openSettings", "when": "view == jbCommitPanel.localChanges", "group": "settings" }
       ],
       "webview/context": [
-        { "command": "jbCommitPanel.ctx.commitFile", "when": "webviewId == 'jbCommitPanel.localChanges' && (webviewSection == 'file' || nodeKind == 'group' && !multi)", "group": "1_vcs@1" },
-        { "command": "jbCommitPanel.ctx.commitFiles", "when": "webviewId == 'jbCommitPanel.localChanges' && nodeKind == 'group' && multi", "group": "1_vcs@1" },
-        { "command": "jbCommitPanel.ctx.commitDirectory", "when": "webviewId == 'jbCommitPanel.localChanges' && nodeKind == 'dir'", "group": "1_vcs@1" },
+        { "command": "jbCommitPanel.ctx.commitFile", "when": "webviewId == 'jbCommitPanel.localChanges' && (webviewSection == 'file' || nodeKind == 'group') && !multi", "group": "1_vcs@1" },
+        { "command": "jbCommitPanel.ctx.commitFiles", "when": "webviewId == 'jbCommitPanel.localChanges' && ((webviewSection == 'file' || nodeKind == 'group') && multi || nodeKind == 'dir' && selection)", "group": "1_vcs@1" },
+        { "command": "jbCommitPanel.ctx.commitDirectory", "when": "webviewId == 'jbCommitPanel.localChanges' && nodeKind == 'dir' && !selection", "group": "1_vcs@1" },
         { "command": "jbCommitPanel.ctx.rollback", "when": "webviewId =~ /^jbCommitPanel\\.(localChanges|commitDialog)$/ && webviewSection =~ /^(file|node)$/", "group": "1_vcs@2" },
         { "command": "jbCommitPanel.ctx.diffInEditor", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection == 'file'", "group": "2_show@1" },
         { "command": "jbCommitPanel.ctx.open", "when": "webviewId =~ /^jbCommitPanel\\.(localChanges|commitDialog)$/ && webviewSection == 'file'", "group": "2_show@2" },

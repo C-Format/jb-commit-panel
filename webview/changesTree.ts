@@ -1,5 +1,6 @@
-// The changes tree used by the panel and the commit dialog: rows, selection, keyboard, expand/collapse
-// and, when the host wants them, inclusion checkboxes.
+// The changes tree used by the panel, the commit dialog, the Log and the diff window: rows, selection
+// (one row, or several with Shift / ⌘-click like JetBrains), keyboard, expand/collapse and, when the
+// host wants them, inclusion checkboxes.
 import type { FileEntry, IconRef } from '../src/shared/protocol';
 import { attr, esc, iconHtml, primaryMod } from './dom';
 import { ancestorKeys, basename, buildRows, dirname, fileKey, filesInOrder, type Row } from './tree';
@@ -29,6 +30,8 @@ export interface TreeHost {
   onRollback(files: FileEntry[]): void;
   /** ⌥⌘A: put the selected unversioned files under version control. */
   onAddToVcs(files: FileEntry[]): void;
+  /** Delete key: delete the selected files (asks first). */
+  onDelete?(files: FileEntry[]): void;
 }
 
 const NO_MENU = JSON.stringify({ preventDefaultContextMenuItems: true });
@@ -46,6 +49,10 @@ export class ChangesTree {
   private truncated = 0;
   /** Shown instead of the rows (no repository, git error). */
   private placeholder: { text: string; error: boolean } | null = null;
+  /** Selected rows; the lead one (`ui.selected`) is the one shown in the diff. */
+  private selection = new Set<string>();
+  /** Where a Shift range starts. */
+  private anchor?: string;
 
   constructor(readonly el: HTMLElement, private readonly host: TreeHost) {
     el.addEventListener('click', (e) => {
@@ -55,6 +62,8 @@ export class ChangesTree {
       const action = target.closest('[data-action]')?.getAttribute('data-action');
       if (action === 'toggle') this.toggleInclusion(row);
       else if (action === 'twisty') this.toggleExpanded(row);
+      else if (e.shiftKey) this.selectRange(row.key, primaryMod(e));
+      else if (primaryMod(e)) this.toggleSelected(row.key);
       else this.select(row.key);
     });
     el.addEventListener('dblclick', (e) => {
@@ -66,8 +75,16 @@ export class ChangesTree {
       this.openSelected();
     });
     el.addEventListener('contextmenu', (e) => {
+      const rowEl = (e.target as HTMLElement).closest<HTMLElement>('.row');
       const row = this.rowOf(e.target as HTMLElement);
-      if (row && row.key !== this.host.ui.selected) this.select(row.key);
+      if (!row || !rowEl) return;
+      if (!this.isSelected(row.key)) this.select(row.key);
+      // VS Code reads data-vscode-context after this handler: let the menu act on the whole selection.
+      if (this.host.contextMenu !== false && this.selection.size > 1) {
+        const paths = this.selectedFiles().map((f) => f.path);
+        const ctx = JSON.parse(rowEl.dataset.vscodeContext ?? '{}');
+        rowEl.dataset.vscodeContext = JSON.stringify({ ...ctx, paths, multi: paths.length > 1, selection: true });
+      }
     });
     el.addEventListener('keydown', (e) => this.onKeyDown(e));
   }
@@ -94,8 +111,25 @@ export class ChangesTree {
     return this.rows.find((r) => r.key === this.host.ui.selected);
   }
 
+  /** Files of all selected rows (a folder or group row stands for its files), in display order. */
   selectedFiles(): FileEntry[] {
-    return filesOf(this.selectedRow());
+    const rows = this.rows.filter((r) => this.isSelected(r.key));
+    if (rows.length <= 1) return filesOf(this.selectedRow());
+    const seen = new Set<string>();
+    const out: FileEntry[] = [];
+    for (const r of rows) {
+      for (const f of filesOf(r)) {
+        if (!seen.has(f.path)) {
+          seen.add(f.path);
+          out.push(f);
+        }
+      }
+    }
+    return out;
+  }
+
+  isSelected(key: string): boolean {
+    return key === this.host.ui.selected || this.selection.has(key);
   }
 
   /** Rebuilds the rows. A selection that no longer exists moves to the first file. */
@@ -113,12 +147,55 @@ export class ChangesTree {
       return;
     }
     if (!this.selectedRow()) ui.selected = this.rows.find((r) => r.kind === 'file')?.key ?? this.rows[0].key;
+    const keys = new Set(this.rows.map((r) => r.key));
+    for (const k of [...this.selection]) if (!keys.has(k)) this.selection.delete(k);
+    if (!this.selection.has(ui.selected!)) this.selection = new Set([ui.selected!]);
     const more = this.truncated ? `<div class="placeholder small">…and ${this.truncated} more unversioned files</div>` : '';
     this.el.innerHTML = this.rows.map((r) => this.rowHtml(r)).join('') + more;
   }
 
+  /** Selects just this row. */
   select(key: string): void {
+    this.selection = new Set([key]);
+    this.anchor = key;
+    this.setLead(key);
+  }
+
+  /** Shift-click / Shift+arrows: the rows from the anchor to this one (added to the selection with ⌘). */
+  selectRange(key: string, add = false): void {
+    const from = this.rows.findIndex((r) => r.key === (this.anchor ?? this.host.ui.selected));
+    const to = this.rows.findIndex((r) => r.key === key);
+    if (to < 0) return;
+    const range = this.rows.slice(Math.min(from < 0 ? to : from, to), Math.max(from, to) + 1).map((r) => r.key);
+    this.selection = new Set(add ? [...this.selection, ...range] : range);
+    this.setLead(key);
+  }
+
+  /** ⌘-click: adds or removes one row. */
+  toggleSelected(key: string): void {
+    if (this.isSelected(key) && this.selection.size > 1) {
+      this.selection.delete(key);
+      const last = this.rows.filter((r) => this.selection.has(r.key)).at(-1);
+      this.anchor = key;
+      if (key === this.host.ui.selected && last) this.setLead(last.key);
+      else this.updateSelectionDom();
+      return;
+    }
+    this.selection.add(key);
+    this.anchor = key;
+    this.setLead(key);
+  }
+
+  selectAll(): void {
+    if (!this.rows.length) return;
+    this.selection = new Set(this.rows.map((r) => r.key));
+    this.anchor = this.rows[0].key;
+    this.setLead(this.host.ui.selected ?? this.rows[0].key);
+  }
+
+  private setLead(key: string): void {
     this.host.ui.selected = key;
+    this.selection.add(key);
     this.host.persist();
     this.updateSelectionDom();
     this.host.onSelect(this.selectedRow());
@@ -171,7 +248,7 @@ export class ChangesTree {
   private rowHtml(r: Row): string {
     const ui = this.host.ui;
     const checks = this.host.checkboxes();
-    const sel = r.key === ui.selected ? ' selected' : '';
+    const sel = this.isSelected(r.key) ? ' selected' : '';
     if (r.kind === 'file') {
       const f = r.file;
       let hint = ui.groupByDir ? '' : dirname(f.path);
@@ -202,10 +279,11 @@ export class ChangesTree {
   }
 
   private updateSelectionDom(): void {
-    this.el.querySelectorAll('.row.selected').forEach((el) => el.classList.remove('selected'));
+    for (const el of this.el.querySelectorAll<HTMLElement>('.row')) {
+      el.classList.toggle('selected', this.isSelected(el.dataset.key ?? ''));
+    }
     const key = this.host.ui.selected;
     const el = key ? this.el.querySelector<HTMLElement>(`.row[data-key="${CSS.escape(key)}"]`) : null;
-    el?.classList.add('selected');
     el?.scrollIntoView({ block: 'nearest' });
   }
 
@@ -220,19 +298,21 @@ export class ChangesTree {
     this.render();
   }
 
-  private toggleInclusion(row: Row): void {
+  /** A checkbox click toggles its row; Space toggles every selected row the same way. */
+  private toggleInclusion(row: Row, wholeSelection = false): void {
     if (!this.host.checkboxes()) return;
-    const files = filesOf(row);
-    const turnOn = row.kind === 'file' ? !this.host.isIncluded(row.file) : this.checkState(files) !== 'on';
+    const files = wholeSelection && this.isSelected(row.key) ? this.selectedFiles() : filesOf(row);
+    const turnOn = files.length === 1 ? !this.host.isIncluded(files[0]) : this.checkState(files) !== 'on';
     this.host.setIncluded(files, turnOn);
     this.render();
   }
 
-  private moveSelection(delta: number): void {
+  private moveSelection(delta: number, extend = false): void {
     if (!this.rows.length) return;
     const i = this.rows.findIndex((r) => r.key === this.host.ui.selected);
-    const next = Math.max(0, Math.min(this.rows.length - 1, (i < 0 ? 0 : i) + delta));
-    this.select(this.rows[next].key);
+    const next = this.rows[Math.max(0, Math.min(this.rows.length - 1, (i < 0 ? 0 : i) + delta))].key;
+    if (extend) this.selectRange(next);
+    else this.select(next);
   }
 
   private openSelected(): void {
@@ -250,12 +330,16 @@ export class ChangesTree {
     } else if (primaryMod(e) && e.altKey && e.code === 'KeyA') {
       const files = this.selectedFiles().filter((f) => f.kind === 'unversioned');
       if (files.length) this.host.onAddToVcs(files);
-    } else if (e.key === 'ArrowDown') this.moveSelection(1);
-    else if (e.key === 'ArrowUp') this.moveSelection(-1);
-    else if (e.key === 'PageDown') this.moveSelection(10);
-    else if (e.key === 'PageUp') this.moveSelection(-10);
-    else if (e.key === 'Home') this.moveSelection(-this.rows.length);
-    else if (e.key === 'End') this.moveSelection(this.rows.length);
+    } else if (primaryMod(e) && !e.altKey && e.code === 'KeyA') this.selectAll();
+    else if ((e.key === 'Delete' || (e.key === 'Backspace' && primaryMod(e))) && this.host.onDelete) {
+      const files = this.selectedFiles();
+      if (files.length) this.host.onDelete(files);
+    } else if (e.key === 'ArrowDown') this.moveSelection(1, e.shiftKey);
+    else if (e.key === 'ArrowUp') this.moveSelection(-1, e.shiftKey);
+    else if (e.key === 'PageDown') this.moveSelection(10, e.shiftKey);
+    else if (e.key === 'PageUp') this.moveSelection(-10, e.shiftKey);
+    else if (e.key === 'Home') this.moveSelection(-this.rows.length, e.shiftKey);
+    else if (e.key === 'End') this.moveSelection(this.rows.length, e.shiftKey);
     else if (e.key === 'ArrowRight') {
       if (row && row.kind !== 'file' && !row.expanded) this.toggleExpanded(row, true);
       else this.moveSelection(1);
@@ -271,7 +355,7 @@ export class ChangesTree {
         }
       }
     } else if (e.key === ' ' && this.host.checkboxes()) {
-      if (row) this.toggleInclusion(row);
+      if (row) this.toggleInclusion(row, true);
     } else if (e.key === 'Enter' || e.key === 'F4') this.openSelected();
     else handled = false;
     if (handled) e.preventDefault();

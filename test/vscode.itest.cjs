@@ -61,6 +61,13 @@ exports.run = async () => {
       check('…that closes like one', diffTabs().length === 0, diffTabs());
     }
 
+    // Several selected rows: the menu gets all their paths.
+    await vscode.commands.executeCommand('jbCommitPanel.ctx.addToVcs', {
+      webviewSection: 'file', path: 'm1.txt', group: 'unversioned', paths: ['m1.txt', 'm2.txt'], multi: true, selection: true,
+    });
+    const multiStatus = git('status', '--porcelain');
+    check('A menu action on a multi-selection takes every selected file', /^A {2}m1\.txt$/m.test(multiStatus) && /^A {2}m2\.txt$/m.test(multiStatus), multiStatus);
+
     // Log actions that need no confirmation, through their context-menu commands. Revert and
     // cherry-pick refuse to run over staged changes, and Add to VCS above staged new.txt.
     git('reset', '-q');

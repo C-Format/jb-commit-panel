@@ -43,6 +43,8 @@ export interface RowContext {
   path?: string;
   group?: string;
   dir?: string;
+  /** Several rows selected: all their files (set by the tree on right-click). */
+  paths?: string[];
 }
 
 /** A webview that shows the changes: the panel view or the commit dialog. */
@@ -299,6 +301,9 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
           break;
         case 'addToVcs':
           await this.addToVcs(m.paths);
+          break;
+        case 'deleteFiles':
+          await this.deleteFiles(m.paths.map((p) => this.byPath.get(p)).filter((f): f is FileEntry => !!f));
           break;
         case 'amendToggled':
           if (m.amend && !m.currentMessage.trim() && this.root) {
@@ -928,7 +933,7 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
     if (!root) return;
     const files = this.filesForContext(c).filter((f) => f.kind === 'unversioned');
     if (!files.length) return;
-    const lines = c.webviewSection === 'node' && c.dir ? [`/${c.dir}/`] : files.map((f) => `/${f.path}`);
+    const lines = !c.paths && c.webviewSection === 'node' && c.dir ? [`/${c.dir}/`] : files.map((f) => `/${f.path}`);
     const file = path.join(root, '.gitignore');
     let text = '';
     try {
@@ -985,6 +990,7 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
   // ------------------------------------------------------------ context menu
 
   filesForContext(c: RowContext | undefined): FileEntry[] {
+    if (c?.paths?.length) return c.paths.map((p) => this.byPath.get(p)).filter((f): f is FileEntry => !!f);
     if (c?.webviewSection === 'file' && c.path) {
       const f = this.byPath.get(c.path);
       return f ? [f] : [];

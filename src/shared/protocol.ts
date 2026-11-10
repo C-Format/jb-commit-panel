@@ -208,6 +208,8 @@ export type FromWebview =
   | { type: 'open'; path: string }
   | { type: 'rollback'; paths: string[] }
   | { type: 'addToVcs'; paths: string[] }
+  /** Delete key in the changes tree (the extension asks first). */
+  | { type: 'deleteFiles'; paths: string[] }
   | CommitRequest
   | { type: 'amendToggled'; amend: boolean; currentMessage: string }
   // Local Changes panel

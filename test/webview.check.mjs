@@ -154,6 +154,49 @@ try {
   check('panel: non-modal "Commit File…" focuses the message', r.focused === 'message', r.focused);
   check('panel: back to modal hides them', r.after.checks === 0 && r.after.formHidden === true, r.after);
 
+  // Multi-selection, like JetBrains: Shift / ⌘-click, Shift+arrows, ⌘A; actions take the whole selection.
+  r = await evaluate(`(async () => {
+    const tree = document.getElementById('tree');
+    const row = (name) => [...tree.querySelectorAll('.row')].find((x) => x.querySelector('.name').textContent === name);
+    const clickRow = (name, mods = {}) => row(name).dispatchEvent(new MouseEvent('click', { bubbles: true, ...mods }));
+    const selected = () => [...tree.querySelectorAll('.row.selected .name')].map((n) => n.textContent);
+    clickRow('api_camera_sync.py');
+    clickRow('architecture.md', { shiftKey: true });
+    const range = selected();
+    clickRow('reconcile_streams.py', { metaKey: true });
+    const added = selected();
+    clickRow('apply_plan.py', { metaKey: true });
+    const removed = selected();
+    tree.focus();
+    key(tree, { key: 'z', code: 'KeyZ', metaKey: true, altKey: true });
+    const rollback = sent('rollback').at(-1).paths;
+    key(tree, { key: 'k', code: 'KeyK', metaKey: true });
+    const commit = sent('openCommit').at(-1).paths;
+    row('architecture.md').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }));
+    const ctx = JSON.parse(row('architecture.md').dataset.vscodeContext);
+    row('todo.txt').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }));
+    const outside = { selected: selected(), ctx: JSON.parse(row('todo.txt').dataset.vscodeContext) };
+    clickRow('api_camera_sync.py');
+    key(tree, { key: 'ArrowDown', shiftKey: true });
+    key(tree, { key: 'ArrowDown', shiftKey: true });
+    const shiftArrows = selected();
+    key(tree, { key: 'a', code: 'KeyA', metaKey: true });
+    const all = selected().length;
+    key(tree, { key: 'Delete' });
+    const del = sent('deleteFiles').at(-1)?.paths;
+    clickRow('apply_plan.py');
+    return { range, added, removed, rollback, commit, ctx, outside, shiftArrows, all, del, single: selected() };
+  })()`);
+  check('multi: Shift-click selects the range', JSON.stringify(r.range) === JSON.stringify(['api_camera_sync.py', 'apply_plan.py', 'architecture.md']), r.range);
+  check('multi: ⌘-click adds and removes a row', r.added.length === 4 && JSON.stringify(r.removed) === JSON.stringify(['api_camera_sync.py', 'architecture.md', 'reconcile_streams.py']), r);
+  check('multi: ⌥⌘Z rolls back every selected file', JSON.stringify(r.rollback) === JSON.stringify(['packaging/api_camera_sync.py', 'docs/architecture.md', 'packaging/reconcile_streams.py']), r.rollback);
+  check('multi: ⌘K commits the selected files', r.commit.length === 3, r.commit);
+  check('multi: right-click inside the selection hands all paths to the menu', r.ctx.paths?.length === 3 && r.ctx.multi === true && r.ctx.selection === true, r.ctx);
+  check('multi: right-click outside it selects just that row', JSON.stringify(r.outside.selected) === '["todo.txt"]' && !r.outside.ctx.paths, r.outside);
+  check('multi: Shift+↓ extends the selection', JSON.stringify(r.shiftArrows) === JSON.stringify(['api_camera_sync.py', 'apply_plan.py', 'architecture.md']), r.shiftArrows);
+  check('multi: ⌘A selects everything, Delete deletes all its files', r.all === 9 && r.del?.length === 7, r);
+  check('multi: a plain click goes back to one row', JSON.stringify(r.single) === '["apply_plan.py"]', r.single);
+
   // ------------------------------------------------------------ panel, non-modal page
   await open('nonmodal', 1600, 560);
   await evaluate(helpers);
@@ -165,6 +208,21 @@ try {
     return sent('commit');
   })()`);
   check('non-modal panel: ⌘⏎ commits checked files', r.length === 1 && r[0].paths.length === 6 && r[0].message.startsWith('Распределение'), r);
+
+  r = await evaluate(`(async () => {
+    const tree = document.getElementById('tree');
+    const row = (name) => [...tree.querySelectorAll('.row')].find((x) => x.querySelector('.name').textContent === name);
+    row('api_camera_sync.py').dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    row('apply_plan.py').dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true }));
+    tree.focus();
+    key(tree, { key: ' ' });
+    const off = ['api_camera_sync.py', 'apply_plan.py', 'architecture.md'].map((n) => row(n).querySelector('.check').className);
+    key(tree, { key: ' ' });
+    const on = ['api_camera_sync.py', 'apply_plan.py'].map((n) => row(n).querySelector('.check').className);
+    return { off, on };
+  })()`);
+  check('multi: Space unchecks every selected file (and only them)', JSON.stringify(r.off) === JSON.stringify(['check off', 'check off', 'check on']), r.off);
+  check('multi: Space again checks them back', r.on.every((c) => c === 'check on'), r.on);
 
   // ------------------------------------------------------------ dialog
   await open('dialog');

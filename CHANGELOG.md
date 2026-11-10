@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.0
+
+- Multi-selection in the file trees: Shift-click, ⌘-click (Ctrl-click), Shift+arrows and ⌘A. Commit, Rollback, Add to VCS, Add to .gitignore, Delete, Jump to Source and Copy Path work on the whole selection; Space checks or unchecks all selected files.
+- Delete key in Local Changes deletes the selected files (after asking).
+
 ## 0.5.0
 
 First public release.

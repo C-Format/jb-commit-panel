@@ -124,6 +124,7 @@ export function startPanel(): void {
     onOpen: (f) => post({ type: 'open', path: f.path }),
     onRollback: (files) => post({ type: 'rollback', paths: files.map((f) => f.path) }),
     onAddToVcs: (files) => post({ type: 'addToVcs', paths: files.map((f) => f.path) }),
+    onDelete: (files) => post({ type: 'deleteFiles', paths: files.map((f) => f.path) }),
   });
 
   const diff = new DiffPane($('diffPane'), {

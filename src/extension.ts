@@ -59,9 +59,9 @@ export function activate(ctx: vscode.ExtensionContext): void {
     // "Commit File…", "Commit Files…" (a group), "Commit Directory…".
     ...['commitFile', 'commitFiles', 'commitDirectory'].map((id) =>
       cmd(`jbCommitPanel.ctx.${id}`, (c: RowContext) => view.commitFiles(view.filesForContext(c)))),
-    cmd('jbCommitPanel.ctx.open', (c: RowContext) => {
-      const f = first(c);
-      if (f) return view.openFile(f.path);
+    cmd('jbCommitPanel.ctx.open', async (c: RowContext) => {
+      // Several selected files open together, like Jump to Source in JetBrains (up to 20).
+      for (const f of view.filesForContext(c).slice(0, 20)) await view.openFile(f.path);
     }),
     cmd('jbCommitPanel.ctx.diffInEditor', (c: RowContext) => {
       const f = first(c);
@@ -72,13 +72,12 @@ export function activate(ctx: vscode.ExtensionContext): void {
     cmd('jbCommitPanel.ctx.addToGitignore', (c: RowContext) => view.addToGitignore(c)),
     cmd('jbCommitPanel.ctx.delete', (c: RowContext) => view.deleteFiles(view.filesForContext(c))),
     cmd('jbCommitPanel.ctx.copyPath', (c: RowContext) => {
-      const f = first(c);
-      if (f) return vscode.env.clipboard.writeText(f.path);
+      const paths = view.filesForContext(c).map((f) => f.path);
+      if (paths.length) return vscode.env.clipboard.writeText(paths.join('\n'));
     }),
     cmd('jbCommitPanel.ctx.copyAbsolutePath', (c: RowContext) => {
-      const f = first(c);
-      const abs = f && view.absolutePath(f.path);
-      if (abs) return vscode.env.clipboard.writeText(abs);
+      const paths = view.filesForContext(c).map((f) => view.absolutePath(f.path)).filter((p): p is string => !!p);
+      if (paths.length) return vscode.env.clipboard.writeText(paths.join('\n'));
     }),
     cmd('jbCommitPanel.ctx.reveal', (c: RowContext) => {
       const f = first(c);
