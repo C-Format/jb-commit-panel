@@ -191,6 +191,10 @@ export type ToWebview =
   }
   | { type: 'logContains'; hash: string; branches: string[] }
   | { type: 'logPicked'; kind: LogPickKind; filter: Partial<LogFilter> }
+  /** Go to Parent / Child Commit (context menu of a commit). */
+  | { type: 'logNavigate'; hash: string; to: 'parent' | 'child' }
+  /** Switch the panel to a tab (e.g. Local Changes after a merge stopped on conflicts). */
+  | { type: 'showTab'; tab: 'changes' | 'log' }
   // Diff window
   | {
     type: 'diffInit'; title: string; files: FileEntry[]; selected?: string; prefs: DiffWindowPrefs;
@@ -222,6 +226,11 @@ export type FromWebview =
   | { type: 'logSelect'; hash: string }
   | { type: 'logPick'; kind: LogPickKind; filter: LogFilter }
   | { type: 'logShowDiff'; hash: string; path?: string }
+  /** Log toolbar buttons and the Delete key in the Branches pane. */
+  | {
+    type: 'logAction'; action: 'newBranch' | 'update' | 'deleteBranch' | 'fetch';
+    ref?: string; branchKind?: 'head' | 'local' | 'remote'; current?: boolean;
+  }
   | { type: 'copy'; text: string }
   // Diff window
   | { type: 'diffPrefs'; prefs: DiffWindowPrefs };

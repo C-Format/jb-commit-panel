@@ -11,15 +11,27 @@ const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..')
 // Short base path: VS Code puts an IPC socket into --user-data-dir and sockets are limited to ~103 chars.
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'jbcp-')));
 
-const ws = path.join(tmp, 'ws');
-fs.mkdirSync(ws);
-const git = (...args) => execFileSync('git', args, { cwd: ws });
-git('init', '-q', '-b', 'main');
-fs.writeFileSync(path.join(ws, 'a.txt'), 'a\n');
-git('add', '-A');
-git('-c', 'user.email=t@example.com', '-c', 'user.name=T', 'commit', '-qm', 'init');
-fs.writeFileSync(path.join(ws, 'a.txt'), 'a\nb\n');
-fs.writeFileSync(path.join(ws, 'new.txt'), 'new\n');
+/** A repository with a modified file, two unversioned ones and a branch "feat" one commit ahead. */
+function makeWorkspace(dir) {
+  fs.mkdirSync(dir);
+  const git = (...args) => execFileSync('git', args, { cwd: dir });
+  git('init', '-q', '-b', 'main');
+  git('config', 'user.email', 't@example.com');
+  git('config', 'user.name', 'T');
+  git('config', 'commit.gpgsign', 'false');
+  fs.writeFileSync(path.join(dir, 'a.txt'), 'a\n');
+  git('add', '-A');
+  git('commit', '-qm', 'init');
+  git('checkout', '-q', '-b', 'feat');
+  fs.writeFileSync(path.join(dir, 'feat.txt'), 'feat\n');
+  git('add', 'feat.txt');
+  git('commit', '-qm', 'feat work');
+  git('checkout', '-q', 'main');
+  fs.writeFileSync(path.join(dir, 'a.txt'), 'a\nb\n');
+  fs.writeFileSync(path.join(dir, 'new.txt'), 'new\n');
+  fs.writeFileSync(path.join(dir, 'junk.log'), 'junk\n');
+  return dir;
+}
 
 // Started from a VS Code terminal or extension these would make Code run as plain Node / talk to that VS Code.
 const env = { ...process.env };
@@ -32,6 +44,7 @@ try {
     fs.mkdirSync(path.join(userData, 'User'), { recursive: true });
     fs.writeFileSync(path.join(userData, 'User', 'settings.json'), JSON.stringify(settings));
     const out = path.join(tmp, `${mode}.json`);
+    const ws = makeWorkspace(path.join(tmp, `ws-${mode}`));
     const r = spawnSync(CODE, [
       `--user-data-dir=${userData}`, `--extensions-dir=${path.join(tmp, 'extensions')}`,
       `--extensionDevelopmentPath=${root}`, `--extensionTestsPath=${path.join(root, 'test', 'vscode.itest.cjs')}`,

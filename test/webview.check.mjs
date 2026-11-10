@@ -342,6 +342,55 @@ try {
   check('log: labels "origin & feature/log", "origin & master"', r.labels[0] === 'origin & feature/log' && r.labels[1] === 'origin & master', r.labels);
   check('log: graph lines and the HEAD ring', r.lines > 20 && r.headRing === 1, r);
 
+  r = await evaluate(`(() => ({
+    filesText: document.getElementById('lgFiles').textContent,
+    empty: document.getElementById('lgFilesEmpty').textContent,
+    branchCtx: [...document.querySelectorAll('#lgBranchTree .branch-row')].map((row) => JSON.parse(row.dataset.vscodeContext)),
+    commitCtx: [...document.querySelectorAll('.commit-row')].slice(0, 4).map((row) => JSON.parse(row.dataset.vscodeContext)),
+  }))()`);
+  check('log: nothing selected → only "Select commit to view changes"', r.filesText === '' && r.empty === 'Select commit to view changes', r);
+  const ctxOf = (name) => r.branchCtx.find((c) => c.ref === name);
+  check('log: HEAD row context', JSON.stringify(ctxOf('HEAD')) === JSON.stringify({ webviewSection: 'branch', ref: 'HEAD', branchKind: 'head', current: true, preventDefaultContextMenuItems: true }), ctxOf('HEAD'));
+  check('log: current local branch context', ctxOf('master')?.branchKind === 'local' && ctxOf('master')?.current === true, ctxOf('master'));
+  check('log: remote branch context', ctxOf('origin/feature/log')?.branchKind === 'remote' && ctxOf('origin/feature/log')?.current === false, ctxOf('origin/feature/log'));
+  check('log: folders have no branch menu', r.branchCtx.filter((c) => c.webviewSection === 'branch').length === 5, r.branchCtx.length);
+  check('log: commit context knows HEAD and merges', r.commitCtx[1].head === true && r.commitCtx[0].head === false && r.commitCtx[3].merge === true, r.commitCtx);
+
+  r = await evaluate(`(async () => {
+    const tree = document.getElementById('lgBranchTree');
+    const row = (name, nth = 0) => [...tree.querySelectorAll('.branch-row')].filter((x) => x.querySelector('.name').textContent === name)[nth];
+    row('log', 1).click(); // origin/feature/log
+    await wait(50);
+    document.getElementById('lgNewBranch').click();
+    document.getElementById('lgUpdate').click();
+    document.getElementById('lgDelete').click();
+    document.getElementById('lgFetch').click();
+    tree.focus();
+    key(tree, { key: 'Delete' });
+    row('HEAD (Current Branch)').click();
+    await wait(50);
+    key(tree, { key: 'Delete' }); // HEAD can't be deleted
+    document.getElementById('lgDelete').click();
+    return sent('logAction');
+  })()`);
+  check('log: toolbar New Branch from the selected branch', r[0]?.action === 'newBranch' && r[0].ref === 'origin/feature/log', r[0]);
+  check('log: toolbar Update / Delete / Fetch', r[1]?.action === 'update' && r[1].branchKind === 'remote' && r[2]?.action === 'deleteBranch' && r[3]?.action === 'fetch', r.slice(1, 4));
+  check('log: Delete key deletes the selected branch, never HEAD', r.length === 5 && r[4].action === 'deleteBranch' && r[4].ref === 'origin/feature/log', r);
+
+  r = await evaluate(`(async () => {
+    const hashOf = (i) => document.querySelector('.commit-row[data-i="' + i + '"]').dataset.vscodeContext;
+    const merge = JSON.parse(hashOf(3)).hash;
+    reply({ type: 'logNavigate', hash: merge, to: 'parent' });
+    await wait(120);
+    const parent = sent('logSelect').at(-1).hash;
+    reply({ type: 'logNavigate', hash: merge, to: 'child' });
+    await wait(120);
+    const child = sent('logSelect').at(-1).hash;
+    return { parent, child };
+  })()`);
+  check('log: Go to Parent Commit (first parent of a merge)', r.parent.startsWith('c1'), r.parent);
+  check('log: Go to Child Commit', r.child.startsWith('b2'), r.child);
+
   r = await evaluate(`(async () => {
     document.querySelector('.commit-row[data-i="3"]').dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
     await wait(200);
@@ -446,6 +495,18 @@ try {
   })()`);
   check('log: ⌘K still opens the commit dialog from the Log tab', r.commit === 1, r);
   check('tabs: Local Changes tab switches back', r.changesVisible && r.logHidden, r);
+
+  r = await evaluate(`(async () => {
+    reply({ type: 'showTab', tab: 'log' });
+    await wait(30);
+    const log = !document.getElementById('logHost').hidden;
+    reply({ type: 'showTab', tab: 'changes' });
+    reply({ type: 'setMessage', message: 'undone commit message' });
+    await wait(30);
+    return { log, changes: !document.getElementById('layout').hidden, message: document.getElementById('message').value };
+  })()`);
+  check('tabs: the extension can switch tabs (conflicts → Local Changes)', r.log && r.changes, r);
+  check('panel: Undo Commit message lands in the commit form', r.message === 'undone commit message', r.message);
 
   // ------------------------------------------------------------ diff window of a commit
   await open('diffwin', 1200, 760);

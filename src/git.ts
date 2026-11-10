@@ -252,6 +252,96 @@ export class Git {
     }
   }
 
+  // ------------------------------------------------------------ branch and commit actions (Log)
+
+  /** True when `name` is a valid new branch name. */
+  async isValidBranchName(root: string, name: string): Promise<boolean> {
+    try {
+      await this.run(root, ['check-ref-format', '--branch', name]);
+      return !name.startsWith('-');
+    } catch {
+      return false;
+    }
+  }
+
+  async checkout(root: string, ref: string): Promise<void> {
+    await this.run(root, ['checkout', ref, '--']);
+  }
+
+  /** Detached HEAD at a commit (JetBrains: Checkout Revision). */
+  async checkoutDetached(root: string, hash: string): Promise<void> {
+    await this.run(root, ['checkout', '--detach', hash, '--']);
+  }
+
+  /** A local branch for a remote one ("origin/feature" → "feature" tracking it), checked out. */
+  async checkoutTracking(root: string, remoteRef: string, localName: string): Promise<void> {
+    await this.run(root, ['checkout', '-b', localName, '--track', remoteRef, '--']);
+  }
+
+  async createBranch(root: string, name: string, start: string, checkout: boolean): Promise<void> {
+    if (checkout) await this.run(root, ['checkout', '-b', name, start, '--']);
+    else await this.run(root, ['branch', name, start]);
+  }
+
+  async renameBranch(root: string, from: string, to: string): Promise<void> {
+    await this.run(root, ['branch', '-m', from, to]);
+  }
+
+  /** `git branch -d`; without `force` git refuses to delete a branch that isn't merged. */
+  async deleteBranch(root: string, name: string, force: boolean): Promise<void> {
+    await this.run(root, ['branch', force ? '-D' : '-d', name]);
+  }
+
+  async merge(root: string, ref: string): Promise<void> {
+    await this.run(root, ['merge', '--no-edit', ref]);
+  }
+
+  async cherryPick(root: string, hash: string): Promise<void> {
+    await this.run(root, ['cherry-pick', hash]);
+  }
+
+  /** Reverts a commit; a merge is reverted against its first parent (`-m 1`), like JetBrains. */
+  async revert(root: string, hash: string, merge: boolean): Promise<void> {
+    await this.run(root, ['revert', '--no-edit', ...(merge ? ['-m', '1'] : []), hash]);
+  }
+
+  async reset(root: string, hash: string, mode: 'soft' | 'mixed' | 'hard' | 'keep'): Promise<void> {
+    await this.run(root, ['reset', `--${mode}`, hash, '--']);
+  }
+
+  async createTag(root: string, name: string, hash: string): Promise<void> {
+    await this.run(root, ['tag', name, hash]);
+  }
+
+  /** The commit as a patch file (`git format-patch`, mailbox format with the message). */
+  async formatPatch(root: string, hash: string): Promise<Buffer> {
+    return (await this.run(root, ['format-patch', '-1', '--stdout', hash])).stdout;
+  }
+
+  /** Commits of `ref` its upstream doesn't have yet (null without an upstream). */
+  async aheadOfUpstream(root: string, ref: string): Promise<number | null> {
+    try {
+      return Number((await this.text(root, ['rev-list', '--count', `${ref}@{upstream}..${ref}`])).trim());
+    } catch {
+      return null;
+    }
+  }
+
+  /** True when some remote-tracking branch already has the commit (it was pushed). */
+  async isPushed(root: string, hash: string): Promise<boolean> {
+    try {
+      return (await this.text(root, ['branch', '--remotes', '--contains', hash])).trim().length > 0;
+    } catch {
+      return false;
+    }
+  }
+
+  /** Paths with unresolved conflicts (after a merge, cherry-pick or revert stopped). */
+  async conflicts(root: string): Promise<string[]> {
+    const out = await this.text(root, ['diff', '--name-only', '--diff-filter=U', '-z']);
+    return out.split('\0').filter(Boolean);
+  }
+
   async lastCommitMessage(root: string): Promise<string> {
     try {
       return (await this.text(root, ['log', '-1', '--format=%B'])).replace(/\s+$/, '');

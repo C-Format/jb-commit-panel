@@ -1,16 +1,33 @@
 {
   "name": "jb-commit-panel",
   "displayName": "JB Commit Panel",
-  "description": "JetBrains-style Local Changes panel: changes list and diff preview side by side in the bottom panel, commits through the Commit Changes dialog.",
-  "version": "0.4.0",
+  "description": "JetBrains-style Git tool window: Local Changes with the diff in the panel, a Commit Changes dialog, and a Log with the commit graph, branches and filters.",
+  "version": "0.5.0",
   "publisher": "DrFormat",
-  "private": true,
-  "license": "UNLICENSED",
+  "license": "MIT",
+  "icon": "resources/icon.png",
+  "galleryBanner": {
+    "color": "#2B2D30",
+    "theme": "dark"
+  },
   "engines": {
     "vscode": "^1.90.0"
   },
   "categories": [
-    "SCM Providers"
+    "SCM Providers",
+    "Other"
+  ],
+  "keywords": [
+    "git",
+    "jetbrains",
+    "intellij",
+    "pycharm",
+    "local changes",
+    "commit",
+    "diff",
+    "log",
+    "git graph",
+    "branches"
   ],
   "main": "./dist/extension.js",
   "activationEvents": [],
@@ -72,7 +89,27 @@
       { "command": "jbCommitPanel.ctx.copyAbsolutePath", "title": "Copy Absolute Path" },
       { "command": "jbCommitPanel.ctx.reveal", "title": "Reveal in Finder / Explorer" },
       { "command": "jbCommitPanel.log.copyHash", "title": "Copy Revision Number" },
-      { "command": "jbCommitPanel.log.showDiff", "title": "Show Diff" }
+      { "command": "jbCommitPanel.log.showDiff", "title": "Show Diff" },
+      { "command": "jbCommitPanel.ctx.addToGitignore", "title": "Add to .gitignore" },
+      { "command": "jbCommitPanel.ctx.delete", "title": "Delete…" },
+      { "command": "jbCommitPanel.log.createPatch", "title": "Create Patch…" },
+      { "command": "jbCommitPanel.log.cherryPick", "title": "Cherry-Pick" },
+      { "command": "jbCommitPanel.log.checkoutRevision", "title": "Checkout Revision" },
+      { "command": "jbCommitPanel.log.reset", "title": "Reset Current Branch to Here…" },
+      { "command": "jbCommitPanel.log.revert", "title": "Revert Commit" },
+      { "command": "jbCommitPanel.log.undoCommit", "title": "Undo Commit…" },
+      { "command": "jbCommitPanel.log.newBranch", "title": "New Branch…" },
+      { "command": "jbCommitPanel.log.newTag", "title": "New Tag…" },
+      { "command": "jbCommitPanel.log.goChild", "title": "Go to Child Commit" },
+      { "command": "jbCommitPanel.log.goParent", "title": "Go to Parent Commit" },
+      { "command": "jbCommitPanel.log.fetch", "title": "Fetch" },
+      { "command": "jbCommitPanel.branch.checkout", "title": "Checkout" },
+      { "command": "jbCommitPanel.branch.newBranch", "title": "New Branch from Selected…" },
+      { "command": "jbCommitPanel.branch.merge", "title": "Merge into Current Branch" },
+      { "command": "jbCommitPanel.branch.update", "title": "Update" },
+      { "command": "jbCommitPanel.branch.push", "title": "Push…" },
+      { "command": "jbCommitPanel.branch.rename", "title": "Rename…" },
+      { "command": "jbCommitPanel.branch.delete", "title": "Delete" }
     ],
     "menus": {
       "commandPalette": [
@@ -87,7 +124,26 @@
         { "command": "jbCommitPanel.ctx.copyAbsolutePath", "when": "false" },
         { "command": "jbCommitPanel.ctx.reveal", "when": "false" },
         { "command": "jbCommitPanel.log.copyHash", "when": "false" },
-        { "command": "jbCommitPanel.log.showDiff", "when": "false" }
+        { "command": "jbCommitPanel.log.showDiff", "when": "false" },
+        { "command": "jbCommitPanel.ctx.addToGitignore", "when": "false" },
+        { "command": "jbCommitPanel.ctx.delete", "when": "false" },
+        { "command": "jbCommitPanel.log.createPatch", "when": "false" },
+        { "command": "jbCommitPanel.log.cherryPick", "when": "false" },
+        { "command": "jbCommitPanel.log.checkoutRevision", "when": "false" },
+        { "command": "jbCommitPanel.log.reset", "when": "false" },
+        { "command": "jbCommitPanel.log.revert", "when": "false" },
+        { "command": "jbCommitPanel.log.undoCommit", "when": "false" },
+        { "command": "jbCommitPanel.log.newBranch", "when": "false" },
+        { "command": "jbCommitPanel.log.newTag", "when": "false" },
+        { "command": "jbCommitPanel.log.goChild", "when": "false" },
+        { "command": "jbCommitPanel.log.goParent", "when": "false" },
+        { "command": "jbCommitPanel.branch.checkout", "when": "false" },
+        { "command": "jbCommitPanel.branch.newBranch", "when": "false" },
+        { "command": "jbCommitPanel.branch.merge", "when": "false" },
+        { "command": "jbCommitPanel.branch.update", "when": "false" },
+        { "command": "jbCommitPanel.branch.push", "when": "false" },
+        { "command": "jbCommitPanel.branch.rename", "when": "false" },
+        { "command": "jbCommitPanel.branch.delete", "when": "false" }
       ],
       "view/title": [
         { "command": "jbCommitPanel.refresh", "when": "view == jbCommitPanel.localChanges", "group": "navigation" },
@@ -106,7 +162,26 @@
         { "command": "jbCommitPanel.ctx.addToVcs", "when": "webviewId =~ /^jbCommitPanel\\.(localChanges|commitDialog)$/ && webviewSection =~ /^(file|node)$/ && group == 'unversioned'", "group": "4_add@1" },
         { "command": "jbCommitPanel.refresh", "when": "webviewId =~ /^jbCommitPanel\\.(localChanges|commitDialog)$/ && webviewSection =~ /^(tree|file|node)$/", "group": "5_refresh@1" },
         { "command": "jbCommitPanel.log.copyHash", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection == 'commit'", "group": "1_copy@1" },
-        { "command": "jbCommitPanel.log.showDiff", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection == 'commit'", "group": "2_diff@1" }
+        { "command": "jbCommitPanel.log.showDiff", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection == 'commit'", "group": "2_diff@1" },
+        { "command": "jbCommitPanel.ctx.delete", "when": "webviewId =~ /^jbCommitPanel\\.(localChanges|commitDialog)$/ && webviewSection =~ /^(file|node)$/", "group": "4_add@0" },
+        { "command": "jbCommitPanel.ctx.addToGitignore", "when": "webviewId =~ /^jbCommitPanel\\.(localChanges|commitDialog)$/ && webviewSection =~ /^(file|node)$/ && group == 'unversioned'", "group": "4_add@2" },
+        { "command": "jbCommitPanel.log.createPatch", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection == 'commit'", "group": "1_copy@2" },
+        { "command": "jbCommitPanel.log.cherryPick", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection == 'commit'", "group": "3_apply@1" },
+        { "command": "jbCommitPanel.log.checkoutRevision", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection == 'commit'", "group": "3_apply@2" },
+        { "command": "jbCommitPanel.log.reset", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection == 'commit'", "group": "4_reset@1" },
+        { "command": "jbCommitPanel.log.revert", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection == 'commit'", "group": "4_reset@2" },
+        { "command": "jbCommitPanel.log.undoCommit", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection == 'commit' && head", "group": "4_reset@3" },
+        { "command": "jbCommitPanel.log.newBranch", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection == 'commit'", "group": "5_new@1" },
+        { "command": "jbCommitPanel.log.newTag", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection == 'commit'", "group": "5_new@2" },
+        { "command": "jbCommitPanel.log.goChild", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection == 'commit'", "group": "6_nav@1" },
+        { "command": "jbCommitPanel.log.goParent", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection == 'commit'", "group": "6_nav@2" },
+        { "command": "jbCommitPanel.branch.checkout", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection == 'branch' && !current", "group": "1_checkout@1" },
+        { "command": "jbCommitPanel.branch.newBranch", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection == 'branch'", "group": "1_checkout@2" },
+        { "command": "jbCommitPanel.branch.merge", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection == 'branch' && !current", "group": "2_merge@1" },
+        { "command": "jbCommitPanel.branch.update", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection == 'branch' && branchKind != 'remote'", "group": "3_sync@1" },
+        { "command": "jbCommitPanel.branch.push", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection == 'branch' && branchKind != 'remote'", "group": "3_sync@2" },
+        { "command": "jbCommitPanel.branch.rename", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection == 'branch' && branchKind == 'local'", "group": "4_edit@1" },
+        { "command": "jbCommitPanel.branch.delete", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection == 'branch' && branchKind != 'head' && !current", "group": "4_edit@2" }
       ]
     }
   },
@@ -118,7 +193,7 @@
     "preview": "esbuild test/preview.ts --bundle --platform=node --format=cjs --main-fields=module,main --alias:vscode=./test/vscode-stub.ts --outfile=out/preview.js --log-level=warning && node out/preview.js",
     "test:webview": "node esbuild.mjs && npm run preview -- out/preview > /dev/null && node test/webview.check.mjs out/preview",
     "test:vscode": "node esbuild.mjs && node test/vscode.run.mjs",
-    "package": "npm run typecheck && npm test && node esbuild.mjs --production && vsce package --no-dependencies --skip-license --allow-missing-repository -o jb-commit-panel.vsix"
+    "package": "npm run typecheck && npm test && node esbuild.mjs --production && vsce package --no-dependencies --allow-missing-repository -o jb-commit-panel.vsix"
   },
   "devDependencies": {
     "@codemirror/lang-cpp": "^6.0.3",

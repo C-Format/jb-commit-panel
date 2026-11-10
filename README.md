@@ -1,60 +1,69 @@
 # JB Commit Panel
 
-Панель **Git** внизу VS Code, сделанная по образцу JetBrains, с вкладками **Local Changes** и **Log**.
+A JetBrains-style **Git** tool window for VS Code: **Local Changes** with the diff right in the panel, a **Commit Changes** dialog, and a **Log** with the commit graph.
 
 ## Local Changes
 
-- слева список изменений: группы Changes / Unversioned Files / Merge Conflicts, иконки из темы, цвета статусов, плоский вид или по папкам;
-- справа превью диффа выбранного файла: unified или side-by-side, свёртка неизменённых кусков, выделение слов, цвета JB;
-- коммит через окно **Commit Changes**: пункт **Commit File…** в контекстном меню, кнопка Commit на тулбаре или ⌘K.
+- Changes, Unversioned Files and Merge Conflicts, with file icons from your icon theme and status colors, as a flat list or grouped by directory.
+- Diff preview next to the list: unified or side-by-side, unchanged fragments collapsed, changed words highlighted.
+- Commit with **Commit File…** in the context menu, the Commit button on the toolbar or ⌘K.
 
-Окно Commit Changes открывается модально поверх всего VS Code, как Settings, размером примерно 1000×700, как диалог в JB. Его можно двигать за заголовок и растягивать, следующий раз оно откроется того же размера. Развёрнутое во весь экран (двойной клик по заголовку) не запоминается. В окне файлы с галочками, сообщение с историей (🕓), Author, Amend commit, Sign-off commit, дифф и кнопки Cancel / Commit ∨ (в меню Commit and Push…). Если окно низкое, дифф встаёт справа от формы. Когда модальные редакторы выключены (`workbench.editor.useModal`: `off`), окно открывается обычной вкладкой.
+The **Commit Changes** dialog opens above the whole window. Drag it by its title and resize it; next time it opens at the same size. It has:
 
-Неверсионированный файл ставится под git пунктом **Add to VCS** в контекстном меню или ⌥⌘A, как в JB.
+- the files, with checkboxes;
+- the commit message, with message history (🕓);
+- Author, Amend commit and Sign-off commit;
+- the diff;
+- Cancel and Commit ∨ (Commit and Push… is in its menu).
 
-Коммитятся ровно отмеченные файлы, как в JB. Индекс (staging) не участвует.
+Exactly the checked files are committed, whatever is staged in the index.
 
-Форму коммита с галочками прямо в панели можно вернуть настройкой **Use non-modal commit interface** (`jbCommitPanel.nonModalCommit`). Быстрый путь к ней: меню «…» панели → Open Settings.
+The context menu of a file also has Rollback…, Show Diff in Editor, Jump to Source, Copy Path, Reveal in Finder / Explorer, **Add to VCS** for unversioned files, **Add to .gitignore** and **Delete…** (moves the file to the trash).
+
+Prefer the commit form inside the panel? Turn on **Use non-modal commit interface** (`jbCommitPanel.nonModalCommit`). Quick way to the setting: the panel's "…" menu → Open Settings.
 
 ## Log
 
-- слева ветки: HEAD (Current Branch), Local, Remote, с поиском «Branch or tag». Клик по ветке переходит к её последнему коммиту, двойной клик показывает только её историю;
-- в центре граф коммитов с метками веток и тегов («origin & master»), автором и датой; история подгружается при прокрутке;
-- фильтры: «Text or hash» (`.*` регулярное выражение, `Cc` с учётом регистра), Branch, User, Date, Paths. Значение фильтра видно на кнопке, × его сбрасывает;
-- справа файлы выбранного коммита и его детали: сообщение, хеш, автор, дата, ветки с этим коммитом;
-- двойной клик по файлу или коммиту открывает окно диффа коммита: модально, файлы слева, дифф справа.
+- Branches on the left: HEAD (Current Branch), Local and Remote, with a "Branch or tag" search. Click a branch to jump to its latest commit, double-click it to see only its history.
+- The commit graph with branch and tag labels, author and date. More history loads as you scroll.
+- Filters: "Text or hash" (`.*` for a regular expression, `Cc` to match case), Branch, User, Date and Paths. The button shows the active value, × clears it.
+- On the right, the changed files and details of the selected commit: message, hash, author, date and the branches that contain it.
+- Double-click a file or a commit to open the commit's diff window: its files on the left, the diff on the right.
 
-Лог сам обновляется, когда меняются ветки, теги или HEAD.
+**Branch actions** (right-click a branch): Checkout, New Branch from Selected…, Merge into Current Branch, Update, Push…, Rename…, Delete. The toolbar next to the branches has New Branch, Update, Delete and Fetch.
 
-## Клавиши
+**Commit actions** (right-click a commit): Copy Revision Number, Create Patch…, Show Diff, Cherry-Pick, Checkout Revision, Reset Current Branch to Here…, Revert Commit, Undo Commit…, New Branch…, New Tag…, Go to Child Commit, Go to Parent Commit.
 
-| Где | Клавиша | Действие |
+Anything that rewrites history or deletes data asks first. The log refreshes by itself when branches, tags or HEAD move.
+
+## Keyboard
+
+On Windows and Linux use Ctrl instead of ⌘ and Alt instead of ⌥.
+
+| Where | Keys | Action |
 |---|---|---|
-| панель | ⌘K | Commit…: окно коммита с выбранными файлами |
-| панель | ⌥⌘K | то же, кнопкой по умолчанию будет Commit and Push… |
-| список | ↑ ↓ ← → | навигация, свернуть/развернуть |
-| список | Space | отметить или снять отметку (в окне коммита и в non-modal режиме) |
-| список | Enter / F4 / двойной клик | открыть файл |
-| список | ⌥⌘Z | Rollback… |
-| список | ⌥⌘A | Add to VCS (неверсионированные файлы) |
-| окно коммита | ⌘⏎ | Commit |
-| окно коммита | ⌥⌘K | Commit and Push |
-| окно коммита | Esc или клик мимо окна | Cancel, сообщение сохранится до следующего раза |
-| везде | F7 / ⇧F7 | следующее или предыдущее изменение в диффе |
-| Log | ↑ ↓ PgUp PgDn | выбор коммита |
-| Log | Enter / ⌘D / двойной клик | окно диффа коммита |
-| Log | ⌘C | скопировать хеш коммита |
-| ветки в Log | Enter / двойной клик | показать только эту ветку |
-| окно диффа | Esc | закрыть |
+| Git panel | ⌘K | Commit…: the dialog with the selected files |
+| Git panel | ⌥⌘K | The same, with Commit and Push… as the default button |
+| Changes list | ↑ ↓ ← → | Move, collapse, expand |
+| Changes list | Space | Check or uncheck (in the dialog and in the non-modal mode) |
+| Changes list | Enter, F4, double-click | Open the file |
+| Changes list | ⌥⌘Z | Rollback… |
+| Changes list | ⌥⌘A | Add to VCS (unversioned files) |
+| Commit dialog | ⌘Enter | Commit |
+| Commit dialog | ⌥⌘K | Commit and Push |
+| Commit dialog | Esc or a click outside | Cancel; the message is kept for next time |
+| Diff | F7, ⇧F7 | Next or previous change |
+| Log | ↑ ↓ PgUp PgDn | Select a commit |
+| Log | Enter, ⌘D, double-click | The commit's diff window |
+| Log | ⌘C | Copy the commit hash |
+| Branches | Enter, double-click | Show only this branch |
+| Branches | Delete | Delete the branch |
+| Diff window | Esc | Close |
 
-Правый клик по файлу открывает меню: Commit File…, Rollback…, Show Diff in Editor, Jump to Source, Copy Path, Reveal in Finder, Add to VCS, Refresh. По коммиту в Log: Copy Revision Number, Show Diff.
+## Requirements
 
-## Сборка
+VS Code 1.90 or newer and git. The commit dialog and the diff window open above the window in VS Code versions with modal editors (the `workbench.editor.useModal` setting); otherwise they open as editor tabs.
 
-```bash
-npm install
-npm run package   # → jb-commit-panel.vsix
-code --install-extension jb-commit-panel.vsix --force
-```
+## License
 
-Подробности по устройству и решениям описаны в `CLAUDE.md` в корне проекта.
+MIT. The licenses of the bundled open-source libraries are in ThirdPartyNotices.txt, which comes with the extension.

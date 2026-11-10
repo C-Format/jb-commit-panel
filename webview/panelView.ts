@@ -394,6 +394,16 @@ export function startPanel(): void {
           persist();
         }
         break;
+      case 'showTab':
+        showTab(m.tab, true);
+        break;
+      case 'setMessage':
+        // Undo Commit: the message comes back for the next commit (non-modal form).
+        messageEl.value = m.message;
+        ui.message = m.message;
+        amendFilledWith = null;
+        persist();
+        break;
       case 'focusMessage':
         showTab('changes');
         if (m.include) {

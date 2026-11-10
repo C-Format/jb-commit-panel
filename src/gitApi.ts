@@ -21,6 +21,10 @@ export interface Repository {
   readonly rootUri: vscode.Uri;
   readonly state: RepositoryState;
   push(remoteName?: string, branchName?: string, setUpstream?: boolean): Promise<void>;
+  /** `git fetch` with VS Code's credentials. */
+  fetch(options?: { remote?: string; ref?: string; all?: boolean; prune?: boolean }): Promise<void>;
+  fetch(remote?: string, ref?: string): Promise<void>;
+  pull(unshallow?: boolean): Promise<void>;
   status(): Promise<void>;
 }
 

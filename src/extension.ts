@@ -1,11 +1,7 @@
 import * as vscode from 'vscode';
 import { DiffWindow } from './diffWindow';
+import type { BranchTarget, CommitTarget } from './logActions';
 import { HEAD_SCHEME, LocalChangesView, type RowContext } from './panel';
-
-/** Context of a commit row in the Log (from `data-vscode-context`). */
-interface CommitContext {
-  hash?: string;
-}
 
 export function activate(ctx: vscode.ExtensionContext): void {
   const view = new LocalChangesView(ctx);
@@ -28,8 +24,28 @@ export function activate(ctx: vscode.ExtensionContext): void {
     }),
 
     // Context menu of a commit in the Log.
-    cmd('jbCommitPanel.log.copyHash', (c: CommitContext) => c?.hash && view.log.handle({ type: 'copy', text: c.hash })),
-    cmd('jbCommitPanel.log.showDiff', (c: CommitContext) => c?.hash && view.log.handle({ type: 'logShowDiff', hash: c.hash })),
+    cmd('jbCommitPanel.log.copyHash', (c: CommitTarget) => c?.hash && view.log.handle({ type: 'copy', text: c.hash })),
+    cmd('jbCommitPanel.log.showDiff', (c: CommitTarget) => c?.hash && view.log.handle({ type: 'logShowDiff', hash: c.hash })),
+    cmd('jbCommitPanel.log.createPatch', (c: CommitTarget) => view.actions.createPatch(c)),
+    cmd('jbCommitPanel.log.cherryPick', (c: CommitTarget) => view.actions.cherryPick(c)),
+    cmd('jbCommitPanel.log.checkoutRevision', (c: CommitTarget) => view.actions.checkoutRevision(c)),
+    cmd('jbCommitPanel.log.reset', (c: CommitTarget) => view.actions.reset(c)),
+    cmd('jbCommitPanel.log.revert', (c: CommitTarget) => view.actions.revert(c)),
+    cmd('jbCommitPanel.log.undoCommit', (c: CommitTarget) => view.actions.undoCommit(c)),
+    cmd('jbCommitPanel.log.newBranch', (c: CommitTarget) => c?.hash && view.actions.newBranch(c.hash, c.hash.slice(0, 8))),
+    cmd('jbCommitPanel.log.newTag', (c: CommitTarget) => view.actions.newTag(c)),
+    cmd('jbCommitPanel.log.goParent', (c: CommitTarget) => c?.hash && view.navigateLog(c.hash, 'parent')),
+    cmd('jbCommitPanel.log.goChild', (c: CommitTarget) => c?.hash && view.navigateLog(c.hash, 'child')),
+
+    // Context menu of a branch in the Log's Branches pane.
+    cmd('jbCommitPanel.branch.checkout', (b: BranchTarget) => view.actions.checkout(b)),
+    cmd('jbCommitPanel.branch.newBranch', (b: BranchTarget) => b?.ref && view.actions.newBranch(b.ref)),
+    cmd('jbCommitPanel.branch.merge', (b: BranchTarget) => view.actions.merge(b)),
+    cmd('jbCommitPanel.branch.update', (b: BranchTarget) => view.actions.update(b)),
+    cmd('jbCommitPanel.branch.push', (b: BranchTarget) => view.actions.push(b)),
+    cmd('jbCommitPanel.branch.rename', (b: BranchTarget) => view.actions.rename(b)),
+    cmd('jbCommitPanel.branch.delete', (b: BranchTarget) => view.actions.delete(b)),
+    cmd('jbCommitPanel.log.fetch', () => view.actions.fetch()),
 
     cmd('jbCommitPanel.refresh', () => {
       view.log.refresh();
@@ -53,6 +69,8 @@ export function activate(ctx: vscode.ExtensionContext): void {
     }),
     cmd('jbCommitPanel.ctx.rollback', (c: RowContext) => view.rollback(view.filesForContext(c).map((f) => f.path))),
     cmd('jbCommitPanel.ctx.addToVcs', (c: RowContext) => view.addToVcs(view.filesForContext(c).map((f) => f.path))),
+    cmd('jbCommitPanel.ctx.addToGitignore', (c: RowContext) => view.addToGitignore(c)),
+    cmd('jbCommitPanel.ctx.delete', (c: RowContext) => view.deleteFiles(view.filesForContext(c))),
     cmd('jbCommitPanel.ctx.copyPath', (c: RowContext) => {
       const f = first(c);
       if (f) return vscode.env.clipboard.writeText(f.path);

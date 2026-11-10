@@ -174,6 +174,46 @@ async function main() {
     assert.deepEqual((await git.authors(root)).sort(), ['Other Person', 'Test']);
     assert.equal((await git.showFile(root, 'v1', 'a.txt', 1e6))?.toString(), 'resolved\n');
 
+    // Branch and commit actions of the Log.
+    assert.equal(await git.isValidBranchName(root, 'feature/x'), true);
+    assert.equal(await git.isValidBranchName(root, 'bad name'), false);
+    assert.equal(await git.isValidBranchName(root, '-x'), false);
+    await git.createBranch(root, 'topic', signed.hash, false);
+    assert.equal(sh(root, 'rev-parse', 'topic').trim(), signed.hash);
+    assert.equal((await git.refs(root)).head.branch, 'main', 'created without checkout');
+    await git.renameBranch(root, 'topic', 'topic2');
+    await git.checkout(root, 'topic2');
+    assert.equal((await git.refs(root)).head.branch, 'topic2');
+    write(root, 'topic.txt', 'topic\n');
+    sh(root, 'add', 'topic.txt');
+    sh(root, 'commit', '-q', '-m', 'topic work');
+    const topicHash = sh(root, 'rev-parse', 'HEAD').trim();
+    await git.checkout(root, 'main');
+    await assert.rejects(git.deleteBranch(root, 'topic2', false), 'not merged: refused');
+    await git.cherryPick(root, topicHash);
+    assert.equal(sh(root, 'log', '-1', '--format=%s').trim(), 'topic work');
+    await git.revert(root, sh(root, 'rev-parse', 'HEAD').trim(), false);
+    assert.equal(fs.existsSync(path.join(root, 'topic.txt')), false, 'revert removed the file');
+    await git.revert(root, all[0].hash, true); // the merge commit, against its first parent
+    assert.match(sh(root, 'log', '-1', '--format=%s').trim(), /^Revert "merge"/);
+    await git.merge(root, 'topic2');
+    assert.equal(fs.readFileSync(path.join(root, 'topic.txt'), 'utf8'), 'topic\n');
+    await git.deleteBranch(root, 'topic2', false);
+    await git.createTag(root, 'v2', 'HEAD');
+    assert.equal(sh(root, 'rev-parse', 'v2').trim(), sh(root, 'rev-parse', 'HEAD').trim());
+    assert.match((await git.formatPatch(root, 'HEAD')).toString(), /^From [0-9a-f]{40} /);
+    const before = sh(root, 'rev-parse', 'HEAD~1').trim();
+    await git.reset(root, before, 'soft');
+    assert.equal(sh(root, 'rev-parse', 'HEAD').trim(), before);
+    assert.ok(sh(root, 'diff', '--cached', '--name-only').trim().length > 0, 'soft reset keeps the changes staged');
+    sh(root, 'commit', '-q', '-m', 'again');
+    await git.checkoutDetached(root, before);
+    assert.equal((await git.refs(root)).head.branch, null, 'detached');
+    await git.checkout(root, 'main');
+    assert.equal(await git.aheadOfUpstream(root, 'main'), null, 'no upstream');
+    assert.equal(await git.isPushed(root, before), false);
+    assert.deepEqual(await git.conflicts(root), []);
+
     // Parser edge cases.
     assert.deepEqual(parseStatus(''), []);
     assert.deepEqual(parseStatus('AD x\0'), []);

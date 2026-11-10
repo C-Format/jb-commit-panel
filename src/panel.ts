@@ -8,6 +8,7 @@ import { getGitApi, type GitAPI } from './gitApi';
 import { DiffWindow } from './diffWindow';
 import { IconResolver } from './icons';
 import { GitLog } from './log';
+import { LogActions } from './logActions';
 import { modalEditorsEnabled, ModalSize, openModalEditor } from './modal';
 import type {
   CommitRequest, DialogPrefs, DiffMessage, FileEntry, FromWebview, StateMessage, SyntaxPalette, ToWebview, ViewKind,
@@ -125,6 +126,8 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
   readonly log: GitLog;
   /** Modal diff window for the files of a commit. */
   readonly diffWindow: DiffWindow;
+  /** Branch and commit actions of the Log. */
+  readonly actions: LogActions;
 
   constructor(private readonly ctx: vscode.ExtensionContext) {
     this.dialogSize = new ModalSize(ctx.globalState, DIALOG_SIZE_KEY, DEFAULT_DIALOG_SIZE);
@@ -147,6 +150,14 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
       },
       panelUri: (u) => this.panelClient?.webview.asWebviewUri(u).toString() ?? u.toString(),
       showDiff: (diff) => this.diffWindow.show(diff),
+    });
+    this.actions = new LogActions({
+      git: () => this.git,
+      root: () => this.root,
+      repo: () => (this.root ? this.api?.getRepository(vscode.Uri.file(this.root)) ?? undefined : undefined),
+      refresh: () => this.refresh(),
+      setDraftMessage: (message) => this.setDraftMessage(message),
+      showLocalChanges: () => this.showTab('changes'),
     });
     this.initialized = this.init();
   }
@@ -243,6 +254,10 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
 
   private async onMessage(m: FromWebview, client: Client): Promise<void> {
     try {
+      if (m.type === 'logAction') {
+        if (client.kind === 'panel') await this.logAction(m);
+        return;
+      }
       if (GitLog.handles(m)) {
         if (client.kind === 'panel') await this.log.handle(m);
         return;
@@ -845,6 +860,94 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
     const paths = files.map((f) => f.path);
     if (this.nonModal) await this.focusCommitMessage(paths);
     else await this.openCommitDialog(paths);
+  }
+
+  /** Log toolbar buttons and the Delete key in the Branches pane. */
+  private async logAction(m: Extract<FromWebview, { type: 'logAction' }>): Promise<void> {
+    const target = { ref: m.ref, branchKind: m.branchKind, current: m.current };
+    switch (m.action) {
+      case 'newBranch':
+        await this.actions.newBranch(m.ref ?? 'HEAD', m.ref && m.ref !== 'HEAD' ? m.ref : 'HEAD');
+        break;
+      case 'update':
+        await this.actions.update(target);
+        break;
+      case 'deleteBranch':
+        await this.actions.delete(target);
+        break;
+      case 'fetch':
+        await this.actions.fetch();
+        break;
+    }
+  }
+
+  /** Puts a message into the commit message field (Undo Commit), in the dialog draft and the panel form. */
+  async setDraftMessage(message: string): Promise<void> {
+    const draft: Draft = { message, author: '' };
+    await this.ctx.workspaceState.update(DRAFT_KEY, draft);
+    if (this.panelClient) this.postTo(this.panelClient, { type: 'setMessage', message });
+    if (this.dialog) this.postTo(this.dialog.client, { type: 'setMessage', message });
+  }
+
+  async showTab(tab: 'changes' | 'log'): Promise<void> {
+    await vscode.commands.executeCommand(`${LocalChangesView.viewId}.focus`);
+    if (this.panelClient) this.postTo(this.panelClient, { type: 'showTab', tab });
+  }
+
+  /** Go to Parent / Child Commit in the Log. */
+  navigateLog(hash: string, to: 'parent' | 'child'): void {
+    if (this.panelClient) this.postTo(this.panelClient, { type: 'logNavigate', hash, to });
+  }
+
+  /** Local Changes → Delete…: files go to the trash, like a safe delete. */
+  async deleteFiles(files: FileEntry[]): Promise<void> {
+    const root = this.root;
+    const existing = files.filter((f) => f.kind !== 'deleted');
+    if (!root || !existing.length) return;
+    const names = existing.map((f) => f.path);
+    const answer = await vscode.window.showWarningMessage(
+      existing.length === 1 ? `Delete ${names[0]}?` : `Delete ${existing.length} files?`,
+      { modal: true, detail: `${names.slice(0, 15).join('\n')}${names.length > 15 ? `\n…and ${names.length - 15} more` : ''}\n\nThe files go to the trash.` },
+      'Delete',
+    );
+    if (answer !== 'Delete') return;
+    try {
+      for (const f of existing) {
+        await vscode.workspace.fs.delete(vscode.Uri.file(path.join(root, f.path)), { useTrash: true, recursive: false });
+      }
+    } catch (e) {
+      void vscode.window.showErrorMessage(errorText(e));
+    } finally {
+      await this.refresh();
+    }
+  }
+
+  /** Local Changes → Add to .gitignore: the paths (or a folder) go into the repository's .gitignore. */
+  async addToGitignore(c: RowContext): Promise<void> {
+    const root = this.root;
+    if (!root) return;
+    const files = this.filesForContext(c).filter((f) => f.kind === 'unversioned');
+    if (!files.length) return;
+    const lines = c.webviewSection === 'node' && c.dir ? [`/${c.dir}/`] : files.map((f) => `/${f.path}`);
+    const file = path.join(root, '.gitignore');
+    let text = '';
+    try {
+      text = await fs.readFile(file, 'utf8');
+    } catch {
+      /* no .gitignore yet */
+    }
+    const known = new Set(text.split(/\r?\n/));
+    // Glob characters, "!", "#" and spaces in names are literal in .gitignore only when escaped.
+    const add = lines.map((l) => l.replace(/([*?[\]!#\\ ])/g, '\\$1')).filter((l) => !known.has(l));
+    if (!add.length) return;
+    const prefix = text && !text.endsWith('\n') ? '\n' : '';
+    try {
+      await fs.appendFile(file, `${prefix}${add.join('\n')}\n`);
+      vscode.window.setStatusBarMessage(`$(check) Added to .gitignore: ${add.join(', ')}`, 4000);
+    } catch (e) {
+      void vscode.window.showErrorMessage(errorText(e));
+    }
+    await this.refresh();
   }
 
   async focusCommitMessage(include?: string[]): Promise<void> {

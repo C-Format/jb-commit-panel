@@ -60,6 +60,25 @@ exports.run = async () => {
       await sleep(800);
       check('…that closes like one', diffTabs().length === 0, diffTabs());
     }
+
+    // Log actions that need no confirmation, through their context-menu commands. Revert and
+    // cherry-pick refuse to run over staged changes, and Add to VCS above staged new.txt.
+    git('reset', '-q');
+    const branch = () => git('symbolic-ref', '--short', 'HEAD').trim();
+    const subject = () => git('log', '-1', '--format=%s').trim();
+    const featHash = git('rev-parse', 'feat').trim();
+    await vscode.commands.executeCommand('jbCommitPanel.branch.checkout', { ref: 'feat', branchKind: 'local', current: false });
+    check('Checkout switches to the branch (local changes kept)', branch() === 'feat' && fs.readFileSync(path.join(ws, 'a.txt'), 'utf8') === 'a\nb\n', branch());
+    await vscode.commands.executeCommand('jbCommitPanel.branch.checkout', { ref: 'main', branchKind: 'local', current: false });
+    await vscode.commands.executeCommand('jbCommitPanel.branch.merge', { ref: 'feat', branchKind: 'local', current: false });
+    check('Merge into Current Branch', branch() === 'main' && fs.existsSync(path.join(ws, 'feat.txt')), subject());
+    await vscode.commands.executeCommand('jbCommitPanel.log.revert', { hash: featHash, merge: false });
+    check('Revert Commit', subject() === 'Revert "feat work"' && !fs.existsSync(path.join(ws, 'feat.txt')), subject());
+    await vscode.commands.executeCommand('jbCommitPanel.log.cherryPick', { hash: featHash });
+    check('Cherry-Pick', subject() === 'feat work' && fs.existsSync(path.join(ws, 'feat.txt')), subject());
+    await vscode.commands.executeCommand('jbCommitPanel.ctx.addToGitignore', { webviewSection: 'file', path: 'junk.log', group: 'unversioned' });
+    const ignore = fs.existsSync(path.join(ws, '.gitignore')) ? fs.readFileSync(path.join(ws, '.gitignore'), 'utf8') : '';
+    check('Add to .gitignore', ignore === '/junk.log\n' && !/junk\.log/.test(git('status', '--porcelain')), ignore);
   } catch (e) {
     check('no exceptions', false, String(e?.stack ?? e));
   } finally {

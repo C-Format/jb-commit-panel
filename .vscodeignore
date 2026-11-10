@@ -1,8 +1,13 @@
 **
 !package.json
 !README.md
+!CHANGELOG.md
+!LICENSE
+!ThirdPartyNotices.txt
 !dist/extension.js
 !media/*.js
 !media/*.css
 !media/*.ttf
-!resources/**
+!resources/icon.png
+!resources/git.svg
+!resources/commit-*.svg

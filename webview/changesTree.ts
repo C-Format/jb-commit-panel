@@ -17,6 +17,8 @@ export interface TreeHost {
   checkboxes(): boolean;
   /** False: files at the top level without "Changes N files" rows (files of a commit). */
   showGroups?: boolean;
+  /** Shown when there are no files ("No local changes" by default; '' shows nothing). */
+  emptyText?: string;
   /** False: rows carry no context for the VS Code context menu (it is for working-tree changes). */
   contextMenu?: boolean;
   isIncluded(f: FileEntry): boolean;
@@ -106,7 +108,8 @@ export class ChangesTree {
     }
     this.rows = buildRows(this.files, ui.groupByDir, new Set(ui.collapsed), false, this.host.showGroups !== false);
     if (!this.rows.length) {
-      this.el.innerHTML = '<div class="placeholder">No local changes</div>';
+      const text = this.host.emptyText ?? 'No local changes';
+      this.el.innerHTML = text ? `<div class="placeholder">${esc(text)}</div>` : '';
       return;
     }
     if (!this.selectedRow()) ui.selected = this.rows.find((r) => r.kind === 'file')?.key ?? this.rows[0].key;

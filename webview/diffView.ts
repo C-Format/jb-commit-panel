@@ -50,6 +50,7 @@ export function startDiffWindow(): void {
     checkboxes: () => false,
     showGroups: false,
     contextMenu: false,
+    emptyText: '',
     isIncluded: () => false,
     setIncluded: () => {},
     onSelect: (row) => {
