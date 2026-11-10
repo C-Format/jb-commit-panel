@@ -1,0 +1,366 @@
+// Local Changes panel: changes tree on the left, diff preview on the right. By default commits go
+// through the Commit Changes dialog; with jbCommitPanel.nonModalCommit the tree gets checkboxes and
+// the commit form sits under it.
+import type { DiffMode, FileEntry, StateMessage, ToWebview } from '../src/shared/protocol';
+import { ChangesTree } from './changesTree';
+import { DiffPane } from './diffPane';
+import { $, attr, dragHandle, esc, icon, post, primaryMod, tb, vscodeApi } from './dom';
+import type { Row } from './tree';
+
+interface Persisted {
+  leftWidth: number;
+  mode: DiffMode;
+  collapse: boolean;
+  groupByDir: boolean;
+  showDiff: boolean;
+  message: string;
+  amend: boolean;
+  /** Explicit include/exclude choices; files without an entry use the default (Changes included). */
+  toggles: Record<string, boolean>;
+  collapsed: string[];
+  selected?: string;
+}
+
+export function startPanel(): void {
+  const ui: Persisted = {
+    leftWidth: 420,
+    mode: 'unified',
+    collapse: true,
+    groupByDir: false,
+    showDiff: true,
+    message: '',
+    amend: false,
+    toggles: {},
+    collapsed: [],
+    ...(vscodeApi.getState<Persisted>() ?? {}),
+  };
+
+  let saveTimer: number | undefined;
+  const persist = () => {
+    clearTimeout(saveTimer);
+    saveTimer = window.setTimeout(() => vscodeApi.setState(ui), 150);
+  };
+
+  /** Commit form and checkboxes in the panel (JetBrains' "Use non-modal commit interface"). */
+  let nonModal = document.body.hasAttribute('data-non-modal');
+  let state: StateMessage | null = null;
+  let busy = false;
+  let amendFilledWith: string | null = null;
+  let statusTimer: number | undefined;
+  /** Non-modal "Commit File…" that came before the first state. */
+  let pendingInclude: string[] | null = null;
+
+  document.getElementById('app')!.innerHTML = `
+<div class="layout" id="layout">
+  <div class="left">
+    <div class="vtoolbar">
+      ${tb('tbRefresh', 'refresh', 'Refresh')}
+      ${tb('tbCommit', 'git-commit', 'Commit… (⌘K)')}
+      ${tb('tbRollback', 'discard', 'Rollback… (⌥⌘Z)')}
+      <div class="vsep"></div>
+      ${tb('tbDiff', 'diff', 'Show Diff Preview')}
+      ${tb('tbGroup', 'list-tree', 'Group by Directory')}
+      <div class="vsep"></div>
+      ${tb('tbExpand', 'expand-all', 'Expand All')}
+      ${tb('tbCollapse', 'collapse-all', 'Collapse All')}
+    </div>
+    <div class="changes">
+      <div class="repo-bar" id="repoBar" hidden><span class="codicon codicon-repo"></span><select id="repo"></select></div>
+      <div class="tree" id="tree" tabindex="0" role="tree" data-vscode-context='{"webviewSection":"tree","preventDefaultContextMenuItems":true}'></div>
+      <div class="commit" id="commitForm"${nonModal ? '' : ' hidden'}>
+        <div class="commit-options">
+          <label class="opt" id="amendLabel" title="Amend the last commit"><span class="check" id="amendCheck"></span>Amend</label>
+          <span class="spacer"></span>
+          <span class="branch" id="branch"></span>
+        </div>
+        <textarea id="message" class="message" placeholder="Commit Message" spellcheck="true"></textarea>
+        <div class="commit-buttons">
+          <button class="btn primary" id="commitBtn" title="Commit (⌘⏎)">Commit</button>
+          <button class="btn secondary" id="commitPushBtn" title="Commit and Push (⌥⌘K)">Commit and Push…</button>
+          <span class="commit-status" id="commitStatus"></span>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="splitter" id="splitter"></div>
+  <div class="right"><div id="diffPane"></div></div>
+</div>
+<style id="iconCss"></style>`;
+
+  const messageEl = $<HTMLTextAreaElement>('message');
+  messageEl.value = ui.message;
+
+  const included = (f: FileEntry) => ui.toggles[f.path] ?? f.group === 'changes';
+
+  const tree = new ChangesTree($('tree'), {
+    ui,
+    persist,
+    checkboxes: () => nonModal,
+    isIncluded: included,
+    setIncluded: (files, on) => {
+      for (const f of files) ui.toggles[f.path] = on;
+      persist();
+    },
+    onSelect: (row) => showRow(row),
+    onOpen: (f) => post({ type: 'open', path: f.path }),
+    onRollback: (files) => post({ type: 'rollback', paths: files.map((f) => f.path) }),
+    onAddToVcs: (files) => post({ type: 'addToVcs', paths: files.map((f) => f.path) }),
+  });
+
+  const diff = new DiffPane($('diffPane'), {
+    prefs: ui,
+    persist,
+    enabled: () => ui.showDiff,
+    files: () => tree.allFiles(),
+    gotoFile: (f) => tree.reveal(f),
+  });
+
+  // ---------------------------------------------------------------- helpers
+
+  function showRow(row: Row | undefined): void {
+    if (row?.kind === 'file') diff.request(row.file.path);
+    else diff.showEmpty('Select a file to view changes');
+  }
+
+  function setStatus(text: string, isError = false): void {
+    const el = $('commitStatus');
+    el.textContent = text;
+    el.classList.toggle('error', isError);
+    clearTimeout(statusTimer);
+    if (text && !busy) statusTimer = window.setTimeout(() => setStatus(''), 6000);
+  }
+
+  /** Checks exactly these files (non-modal "Commit File…"). */
+  function includeOnly(paths: string[]): void {
+    if (!state) {
+      pendingInclude = paths;
+      return;
+    }
+    const set = new Set(paths);
+    ui.toggles = Object.fromEntries(state.files.map((f) => [f.path, set.has(f.path)]));
+    persist();
+  }
+
+  function applyMode(): void {
+    $('commitForm').hidden = !nonModal;
+    const title = nonModal ? 'Commit… (focus commit message, ⌘K)' : 'Commit… (⌘K)';
+    $('tbCommit').title = title;
+    $('tbCommit').setAttribute('aria-label', title);
+    if (state) tree.render();
+  }
+
+  /** Toolbar Commit button, ⌘K and ⌥⌘K. */
+  function commitAction(push: boolean): void {
+    if (nonModal) {
+      if (push) doCommit(true);
+      else messageEl.focus();
+      return;
+    }
+    post({ type: 'openCommit', paths: tree.selectedFiles().map((f) => f.path), push });
+  }
+
+  // ---------------------------------------------------------------- commit form (non-modal mode)
+
+  function doCommit(push: boolean): void {
+    if (busy || !state) return;
+    const message = messageEl.value;
+    const paths = state.files.filter(included).map((f) => f.path);
+    if (!message.trim()) {
+      setStatus('Specify commit message', true);
+      messageEl.focus();
+      return;
+    }
+    if (!paths.length && !ui.amend) {
+      setStatus('Select files to commit', true);
+      return;
+    }
+    post({ type: 'commit', message, amend: ui.amend, paths, push });
+  }
+
+  function renderAmend(): void {
+    $('amendCheck').className = `check ${ui.amend ? 'on' : 'off'}`;
+  }
+
+  $('amendLabel').addEventListener('click', () => {
+    ui.amend = !ui.amend;
+    renderAmend();
+    persist();
+    if (ui.amend) {
+      post({ type: 'amendToggled', amend: true, currentMessage: messageEl.value });
+    } else if (amendFilledWith !== null && messageEl.value === amendFilledWith) {
+      messageEl.value = '';
+      ui.message = '';
+      amendFilledWith = null;
+    }
+  });
+
+  messageEl.addEventListener('input', () => {
+    ui.message = messageEl.value;
+    persist();
+  });
+  messageEl.addEventListener('keydown', (e) => {
+    if (primaryMod(e) && e.key === 'Enter') {
+      e.preventDefault();
+      doCommit(false);
+    }
+  });
+  $('commitBtn').addEventListener('click', () => doCommit(false));
+  $('commitPushBtn').addEventListener('click', () => doCommit(true));
+
+  // ---------------------------------------------------------------- toolbars
+
+  function applyLayout(): void {
+    document.documentElement.style.setProperty('--left-width', `${ui.leftWidth}px`);
+    $('layout').classList.toggle('no-diff', !ui.showDiff);
+    $('tbDiff').classList.toggle('on', ui.showDiff);
+    $('tbGroup').classList.toggle('on', ui.groupByDir);
+  }
+
+  $('tbRefresh').addEventListener('click', () => post({ type: 'refresh' }));
+  $('tbCommit').addEventListener('click', () => commitAction(false));
+  $('tbRollback').addEventListener('click', () => {
+    const files = tree.selectedFiles();
+    if (files.length) post({ type: 'rollback', paths: files.map((f) => f.path) });
+  });
+  $('tbDiff').addEventListener('click', () => {
+    ui.showDiff = !ui.showDiff;
+    persist();
+    applyLayout();
+    const row = tree.selectedRow();
+    if (ui.showDiff && row?.kind === 'file') diff.request(row.file.path);
+  });
+  $('tbGroup').addEventListener('click', () => {
+    ui.groupByDir = !ui.groupByDir;
+    persist();
+    applyLayout();
+    tree.render();
+    diff.updateFilePos();
+  });
+  $('tbExpand').addEventListener('click', () => tree.expandAll());
+  $('tbCollapse').addEventListener('click', () => tree.collapseAll());
+
+  $<HTMLSelectElement>('repo').addEventListener('change', (e) => {
+    post({ type: 'selectRepo', root: (e.target as HTMLSelectElement).value });
+  });
+
+  // Splitter between the changes list and the diff.
+  let startWidth = 0;
+  dragHandle($('splitter'), () => {
+    startWidth = ui.leftWidth;
+  }, (dx) => {
+    ui.leftWidth = Math.max(240, Math.min(window.innerWidth - 260, startWidth + dx));
+    applyLayout();
+  }, persist);
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'F7') {
+      e.preventDefault();
+      if (e.shiftKey) diff.prev();
+      else diff.next();
+    } else if (primaryMod(e) && !e.shiftKey && e.code === 'KeyK') {
+      // ⌘K starts VS Code's key chords: keep it from reaching the workbench while the panel has focus.
+      e.preventDefault();
+      e.stopPropagation();
+      commitAction(e.altKey);
+    } else if (e.key === 'F4' && document.activeElement !== tree.el && diff.path) {
+      e.preventDefault();
+      diff.openSource();
+    }
+  });
+
+  // ---------------------------------------------------------------- messages
+
+  function onState(m: StateMessage): void {
+    state = m;
+    $('iconCss').textContent = m.iconCss;
+
+    // Forget include/exclude choices for files that are no longer changed.
+    const present = new Set(m.files.map((f) => f.path));
+    for (const p of Object.keys(ui.toggles)) if (!present.has(p)) delete ui.toggles[p];
+    if (pendingInclude) {
+      const paths = pendingInclude;
+      pendingInclude = null;
+      includeOnly(paths);
+    }
+
+    $('repoBar').hidden = m.repos.length < 2;
+    $<HTMLSelectElement>('repo').innerHTML = m.repos
+      .map((r) => `<option value="${attr(r.root)}"${r.root === m.root ? ' selected' : ''}>${esc(r.name)}</option>`).join('');
+    $('branch').innerHTML = m.root
+      ? `${icon('git-branch')}<span>${esc(m.branch ?? (m.headShort ? `detached at ${m.headShort}` : 'no commits yet'))}</span>${m.merging ? '<span class="merging">merging</span>' : ''}`
+      : '';
+
+    if (m.error) tree.setPlaceholder(m.error, true);
+    else if (!m.root) tree.setPlaceholder('No Git repository in this workspace');
+    else tree.setData(m.files, m.folderIcon, m.folderOpenIcon, m.truncated);
+    tree.render();
+    persist();
+    const row = tree.selectedRow();
+    if (row?.kind === 'file') diff.request(row.file.path);
+    else if (!tree.rows.length) diff.showEmpty(m.root && !m.error ? 'No local changes' : '');
+    else if (!diff.path) diff.showEmpty('Select a file to view changes');
+    diff.updateFilePos();
+  }
+
+  window.addEventListener('message', (e: MessageEvent<ToWebview>) => {
+    const m = e.data;
+    switch (m.type) {
+      case 'state':
+        onState(m);
+        break;
+      case 'diff':
+        diff.onDiff(m);
+        break;
+      case 'palette':
+        diff.setPalette(m.palette);
+        break;
+      case 'config':
+        if (m.nonModalCommit !== nonModal) {
+          nonModal = m.nonModalCommit;
+          applyMode();
+        }
+        break;
+      case 'busy':
+        busy = m.busy;
+        document.body.classList.toggle('busy', busy);
+        $<HTMLButtonElement>('commitBtn').disabled = busy;
+        $<HTMLButtonElement>('commitPushBtn').disabled = busy;
+        setStatus(busy ? m.label ?? '' : '');
+        break;
+      case 'committed':
+        messageEl.value = '';
+        ui.message = '';
+        ui.amend = false;
+        ui.toggles = {};
+        amendFilledWith = null;
+        renderAmend();
+        persist();
+        if (state) tree.render();
+        break;
+      case 'amendMessage':
+        if (ui.amend && !messageEl.value.trim()) {
+          messageEl.value = m.message;
+          ui.message = m.message;
+          amendFilledWith = m.message;
+          persist();
+        }
+        break;
+      case 'focusMessage':
+        if (m.include) {
+          includeOnly(m.include);
+          if (state) tree.render();
+        }
+        messageEl.focus();
+        break;
+      case 'error':
+        setStatus(m.message, true);
+        break;
+    }
+  });
+
+  applyLayout();
+  applyMode();
+  renderAmend();
+  diff.showEmpty('');
+  post({ type: 'ready' });
+}

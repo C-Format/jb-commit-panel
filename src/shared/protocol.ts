@@ -1,7 +1,13 @@
-// Messages exchanged between the extension host and the Local Changes webview.
+// Messages exchanged between the extension host and its two webviews: the Local Changes panel and the
+// Commit Changes dialog. Both run the same bundle (media/webview.js); <body data-view> tells them apart.
 
 export type FileKind = 'modified' | 'added' | 'deleted' | 'renamed' | 'unversioned' | 'conflict';
 export type GroupId = 'conflicts' | 'changes' | 'unversioned';
+
+/** Which UI a webview hosts. */
+export type ViewKind = 'panel' | 'dialog';
+
+export type DiffMode = 'split' | 'unified';
 
 /** How to draw a file icon: an image from the icon theme, or a CSS class generated for font icons. */
 export type IconRef = { src: string } | { cls: string };
@@ -68,22 +74,63 @@ export interface StyleSpec {
 
 export type SyntaxPalette = Partial<Record<SyntaxCategory, StyleSpec>>;
 
+/** Commit dialog layout and options the extension keeps between dialog openings. */
+export interface DialogPrefs {
+  mode?: DiffMode;
+  collapse?: boolean;
+  groupByDir?: boolean;
+  /** The "Diff" section is expanded. */
+  showDiff?: boolean;
+  /** Share of the height given to files and message when the diff is below them. */
+  topShare?: number;
+  /** Share of the width given to files and message when the diff is beside them (short windows). */
+  leftShare?: number;
+  signOff?: boolean;
+}
+
+export interface CommitRequest {
+  type: 'commit';
+  message: string;
+  amend: boolean;
+  paths: string[];
+  push: boolean;
+  signOff?: boolean;
+  author?: string;
+}
+
 export type ToWebview =
   | StateMessage
   | DiffMessage
   | { type: 'palette'; palette: SyntaxPalette }
   | { type: 'busy'; busy: boolean; label?: string }
-  | { type: 'committed' }
   | { type: 'amendMessage'; message: string }
-  | { type: 'focusMessage' }
-  | { type: 'error'; message: string };
+  | { type: 'error'; message: string }
+  // Local Changes panel
+  | { type: 'config'; nonModalCommit: boolean }
+  | { type: 'committed' }
+  /** Focus the commit message; with `include`, check exactly these files first (non-modal "Commit File…"). */
+  | { type: 'focusMessage'; include?: string[] }
+  // Commit dialog. `included: null` means the default: everything in Changes.
+  | { type: 'dialogInit'; included: string[] | null; push: boolean; message: string; author: string; prefs: DialogPrefs }
+  | { type: 'include'; included: string[] | null; push: boolean }
+  | { type: 'setMessage'; message: string };
 
 export type FromWebview =
   | { type: 'ready' }
-  | { type: 'selectRepo'; root: string }
+  | { type: 'refresh' }
   | { type: 'requestDiff'; requestId: number; path: string }
   | { type: 'open'; path: string }
-  | { type: 'commit'; message: string; amend: boolean; paths: string[]; push: boolean }
   | { type: 'rollback'; paths: string[] }
-  | { type: 'refresh' }
-  | { type: 'amendToggled'; amend: boolean; currentMessage: string };
+  | { type: 'addToVcs'; paths: string[] }
+  | CommitRequest
+  | { type: 'amendToggled'; amend: boolean; currentMessage: string }
+  // Local Changes panel
+  | { type: 'selectRepo'; root: string }
+  | { type: 'openCommit'; paths: string[]; push: boolean }
+  // Commit dialog
+  | { type: 'draft'; message: string; author: string }
+  | { type: 'prefs'; prefs: DialogPrefs }
+  | { type: 'history' }
+  | { type: 'cancel' }
+  /** The modal dialog was resized (webview size, without VS Code's modal title bar and border). */
+  | { type: 'dialogSize'; width: number; height: number };

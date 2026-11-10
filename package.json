@@ -1,8 +1,8 @@
 {
   "name": "jb-commit-panel",
   "displayName": "JB Commit Panel",
-  "description": "JetBrains-style Local Changes panel: changes list, commit form and diff preview side by side in the bottom panel.",
-  "version": "0.1.0",
+  "description": "JetBrains-style Local Changes panel: changes list and diff preview side by side in the bottom panel, commits through the Commit Changes dialog.",
+  "version": "0.3.1",
   "publisher": "DrFormat",
   "private": true,
   "license": "UNLICENSED",
@@ -33,35 +33,68 @@
         }
       ]
     },
+    "customEditors": [
+      {
+        "viewType": "jbCommitPanel.commitDialog",
+        "displayName": "Commit Changes",
+        "selector": [{ "filenamePattern": "*.jbcp-commit-dialog" }],
+        "priority": "option"
+      }
+    ],
+    "configuration": {
+      "title": "JB Commit Panel",
+      "properties": {
+        "jbCommitPanel.nonModalCommit": {
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "Use non-modal commit interface: keep the commit message form and file checkboxes in the **Local Changes** panel. When off, **Commit File…** in the context menu, the Commit toolbar button and `⌘K` open the **Commit Changes** dialog, like JetBrains IDEs with the modal commit interface."
+        }
+      }
+    },
     "commands": [
       { "command": "jbCommitPanel.refresh", "title": "Refresh", "category": "JB Commit Panel", "icon": "$(refresh)" },
-      { "command": "jbCommitPanel.focusCommitMessage", "title": "Commit…", "category": "JB Commit Panel" },
+      { "command": "jbCommitPanel.commit", "title": "Commit…", "category": "JB Commit Panel" },
+      { "command": "jbCommitPanel.openSettings", "title": "Open Settings", "category": "JB Commit Panel" },
+      { "command": "jbCommitPanel.ctx.commitFile", "title": "Commit File…" },
+      { "command": "jbCommitPanel.ctx.commitFiles", "title": "Commit Files…" },
+      { "command": "jbCommitPanel.ctx.commitDirectory", "title": "Commit Directory…" },
       { "command": "jbCommitPanel.ctx.open", "title": "Jump to Source" },
       { "command": "jbCommitPanel.ctx.diffInEditor", "title": "Show Diff in Editor" },
       { "command": "jbCommitPanel.ctx.rollback", "title": "Rollback…" },
+      { "command": "jbCommitPanel.ctx.addToVcs", "title": "Add to VCS" },
       { "command": "jbCommitPanel.ctx.copyPath", "title": "Copy Relative Path" },
       { "command": "jbCommitPanel.ctx.copyAbsolutePath", "title": "Copy Absolute Path" },
       { "command": "jbCommitPanel.ctx.reveal", "title": "Reveal in Finder / Explorer" }
     ],
     "menus": {
       "commandPalette": [
+        { "command": "jbCommitPanel.ctx.commitFile", "when": "false" },
+        { "command": "jbCommitPanel.ctx.commitFiles", "when": "false" },
+        { "command": "jbCommitPanel.ctx.commitDirectory", "when": "false" },
         { "command": "jbCommitPanel.ctx.open", "when": "false" },
         { "command": "jbCommitPanel.ctx.diffInEditor", "when": "false" },
         { "command": "jbCommitPanel.ctx.rollback", "when": "false" },
+        { "command": "jbCommitPanel.ctx.addToVcs", "when": "false" },
         { "command": "jbCommitPanel.ctx.copyPath", "when": "false" },
         { "command": "jbCommitPanel.ctx.copyAbsolutePath", "when": "false" },
         { "command": "jbCommitPanel.ctx.reveal", "when": "false" }
       ],
       "view/title": [
-        { "command": "jbCommitPanel.refresh", "when": "view == jbCommitPanel.localChanges", "group": "navigation" }
+        { "command": "jbCommitPanel.refresh", "when": "view == jbCommitPanel.localChanges", "group": "navigation" },
+        { "command": "jbCommitPanel.openSettings", "when": "view == jbCommitPanel.localChanges", "group": "settings" }
       ],
       "webview/context": [
-        { "command": "jbCommitPanel.ctx.open", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection == 'file'", "group": "1_open@1" },
-        { "command": "jbCommitPanel.ctx.diffInEditor", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection == 'file'", "group": "1_open@2" },
-        { "command": "jbCommitPanel.ctx.rollback", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection =~ /^(file|node)$/", "group": "2_vcs@1" },
-        { "command": "jbCommitPanel.ctx.copyPath", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection == 'file'", "group": "3_copy@1" },
-        { "command": "jbCommitPanel.ctx.copyAbsolutePath", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection == 'file'", "group": "3_copy@2" },
-        { "command": "jbCommitPanel.ctx.reveal", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection == 'file'", "group": "3_copy@3" }
+        { "command": "jbCommitPanel.ctx.commitFile", "when": "webviewId == 'jbCommitPanel.localChanges' && (webviewSection == 'file' || nodeKind == 'group' && !multi)", "group": "1_vcs@1" },
+        { "command": "jbCommitPanel.ctx.commitFiles", "when": "webviewId == 'jbCommitPanel.localChanges' && nodeKind == 'group' && multi", "group": "1_vcs@1" },
+        { "command": "jbCommitPanel.ctx.commitDirectory", "when": "webviewId == 'jbCommitPanel.localChanges' && nodeKind == 'dir'", "group": "1_vcs@1" },
+        { "command": "jbCommitPanel.ctx.rollback", "when": "webviewId =~ /^jbCommitPanel\\.(localChanges|commitDialog)$/ && webviewSection =~ /^(file|node)$/", "group": "1_vcs@2" },
+        { "command": "jbCommitPanel.ctx.diffInEditor", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection == 'file'", "group": "2_show@1" },
+        { "command": "jbCommitPanel.ctx.open", "when": "webviewId =~ /^jbCommitPanel\\.(localChanges|commitDialog)$/ && webviewSection == 'file'", "group": "2_show@2" },
+        { "command": "jbCommitPanel.ctx.copyPath", "when": "webviewId =~ /^jbCommitPanel\\.(localChanges|commitDialog)$/ && webviewSection == 'file'", "group": "3_copy@1" },
+        { "command": "jbCommitPanel.ctx.copyAbsolutePath", "when": "webviewId =~ /^jbCommitPanel\\.(localChanges|commitDialog)$/ && webviewSection == 'file'", "group": "3_copy@2" },
+        { "command": "jbCommitPanel.ctx.reveal", "when": "webviewId =~ /^jbCommitPanel\\.(localChanges|commitDialog)$/ && webviewSection == 'file'", "group": "3_copy@3" },
+        { "command": "jbCommitPanel.ctx.addToVcs", "when": "webviewId =~ /^jbCommitPanel\\.(localChanges|commitDialog)$/ && webviewSection =~ /^(file|node)$/ && group == 'unversioned'", "group": "4_add@1" },
+        { "command": "jbCommitPanel.refresh", "when": "webviewId =~ /^jbCommitPanel\\.(localChanges|commitDialog)$/ && webviewSection =~ /^(tree|file|node)$/", "group": "5_refresh@1" }
       ]
     }
   },
@@ -71,6 +104,8 @@
     "typecheck": "tsc --noEmit -p . && tsc --noEmit -p webview",
     "test": "esbuild test/git.test.ts --bundle --platform=node --format=cjs --outfile=out/git.test.js --log-level=warning && node out/git.test.js",
     "preview": "esbuild test/preview.ts --bundle --platform=node --format=cjs --main-fields=module,main --alias:vscode=./test/vscode-stub.ts --outfile=out/preview.js --log-level=warning && node out/preview.js",
+    "test:webview": "node esbuild.mjs && npm run preview -- out/preview > /dev/null && node test/webview.check.mjs out/preview",
+    "test:vscode": "node esbuild.mjs && node test/vscode.run.mjs",
     "package": "npm run typecheck && npm test && node esbuild.mjs --production && vsce package --no-dependencies --skip-license --allow-missing-repository -o jb-commit-panel.vsix"
   },
   "devDependencies": {

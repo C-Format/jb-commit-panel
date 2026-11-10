@@ -1,4 +1,5 @@
-/* JetBrains-like Local Changes panel. Colors come from the VS Code theme via --vscode-* variables. */
+/* JetBrains-like Local Changes panel and Commit Changes dialog.
+   Colors come from the VS Code theme via --vscode-* variables (except the JetBrains diff palette). */
 
 :root {
   --left-width: 420px;
@@ -227,8 +228,10 @@ img.icon { object-fit: contain; }
   padding: 6px 8px 8px;
   border-top: 1px solid var(--border);
 }
+.commit[hidden] { display: none; }
 .commit-options { display: flex; align-items: center; gap: 8px; min-height: 20px; }
 .opt { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; user-select: none; }
+.opt:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-offset: 2px; border-radius: 2px; }
 .branch { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); overflow: hidden; white-space: nowrap; }
 .branch .codicon { font-size: 14px; }
 .merging {
@@ -240,11 +243,7 @@ img.icon { object-fit: contain; }
   font-size: 11px;
 }
 
-textarea#message {
-  resize: vertical;
-  min-height: 64px;
-  height: 84px;
-  max-height: 50vh;
+textarea.message {
   padding: 6px 8px;
   border-radius: 4px;
   border: 1px solid var(--vscode-input-border, var(--border));
@@ -255,8 +254,14 @@ textarea#message {
   line-height: 1.4;
   outline: none;
 }
-textarea#message:focus { border-color: var(--vscode-focusBorder); }
-textarea#message::placeholder { color: var(--vscode-input-placeholderForeground); }
+textarea.message:focus { border-color: var(--vscode-focusBorder); }
+textarea.message::placeholder { color: var(--vscode-input-placeholderForeground); }
+.commit textarea.message {
+  resize: vertical;
+  min-height: 64px;
+  height: 84px;
+  max-height: 50vh;
+}
 
 .commit-buttons { display: flex; align-items: center; gap: 8px; }
 .btn {
@@ -311,6 +316,14 @@ body.busy .commit-status::before {
   display: flex;
   flex-direction: column;
   border-left: 1px solid var(--border);
+}
+
+.diff-pane {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
 }
 
 .diff-toolbar {
@@ -413,3 +426,145 @@ body.busy .commit-status::before {
 .diff-host .cm-collapsedLines::after { content: none !important; }
 .diff-host .cm-collapsedLines:hover { color: var(--vscode-foreground) !important; }
 .diff-host .cm-collapsedLines:hover::before { opacity: 0.25; }
+
+/* ------------------------------------------------------------ commit dialog */
+
+body[data-view="dialog"] {
+  background: var(--vscode-editorWidget-background, var(--vscode-panel-background, var(--vscode-editor-background)));
+}
+
+/* Files and message on the left, Git options on the right, the diff below ("stacked");
+   in a short tab the diff goes to the right of everything else ("beside"). */
+.dlg {
+  height: 100%;
+  display: grid;
+  column-gap: 20px;
+  padding: 8px 16px 0;
+}
+.dlg.stacked {
+  grid-template-columns: minmax(0, 1fr) minmax(220px, 30%);
+  grid-template-rows: minmax(0, 1fr) 8px minmax(0, 1fr) auto;
+  grid-template-areas: "main side" "split split" "diff diff" "foot foot";
+}
+.dlg.stacked.no-diff { grid-template-rows: minmax(0, 1fr) 0 auto auto; }
+.dlg.beside {
+  column-gap: 0;
+  grid-template-columns: minmax(300px, 42fr) 12px minmax(300px, 58fr);
+  grid-template-rows: minmax(0, 1fr) auto auto;
+  grid-template-areas: "main split diff" "side split diff" "foot split diff";
+}
+
+.dlg-main { grid-area: main; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.dlg-side { grid-area: side; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+.dlg-diff { grid-area: diff; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.dlg-foot { grid-area: foot; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 10px 0 12px; }
+
+.dlg-split { grid-area: split; position: relative; }
+.dlg.stacked .dlg-split { cursor: row-resize; }
+.dlg.beside .dlg-split { cursor: col-resize; }
+.dlg.no-diff .dlg-split, .dlg.no-diff .dlg-diff .diff-pane { display: none; }
+.dlg-split::after { content: ''; position: absolute; }
+.dlg.stacked .dlg-split::after { left: 0; right: 0; top: 3px; height: 2px; }
+.dlg.beside .dlg-split::after { top: 0; bottom: 0; left: 5px; width: 2px; }
+.dlg-split:hover::after, .dlg-split:active::after { background: var(--vscode-sash-hoverBorder, var(--vscode-focusBorder)); }
+
+.dlg-toolbar { flex: none; display: flex; align-items: center; gap: 2px; height: 30px; }
+.dlg-tree {
+  flex: 1 1 0;
+  min-height: 72px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+}
+
+.legend { flex: none; min-height: 24px; padding: 4px 2px 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.legend .sep { color: var(--muted); }
+.legend .kind-added { color: var(--vscode-gitDecoration-addedResourceForeground); }
+.legend .kind-modified { color: var(--vscode-gitDecoration-modifiedResourceForeground); }
+.legend .kind-deleted { color: var(--vscode-gitDecoration-deletedResourceForeground); }
+.legend .kind-unversioned { color: var(--vscode-gitDecoration-untrackedResourceForeground); }
+
+/* JetBrains titled separator: "Commit Message ───────" */
+.titled { flex: none; display: flex; align-items: center; gap: 8px; min-height: 28px; white-space: nowrap; user-select: none; }
+.titled .rule { flex: 1; height: 1px; background: var(--border); }
+.titled .tb { margin-right: -4px; }
+.diff-title { cursor: pointer; }
+.diff-title .codicon { font-size: 14px; margin-left: -2px; color: var(--muted); }
+.dlg.beside .diff-title { cursor: default; }
+.dlg.beside .diff-title .codicon { display: none; }
+
+.dlg textarea.message { flex: 1 1 0; min-height: 52px; resize: none; }
+
+.field { display: flex; align-items: center; gap: 8px; }
+.field label { flex: none; }
+.field input {
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 4px;
+  border: 1px solid var(--vscode-input-border, var(--border));
+  background: var(--vscode-input-background);
+  color: var(--vscode-input-foreground);
+  font: inherit;
+  outline: none;
+}
+.field input:focus { border-color: var(--vscode-focusBorder); }
+.opts { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; padding-top: 2px; }
+
+.dlg.beside .dlg-side { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 8px 18px; padding-top: 8px; }
+.dlg.beside .side-title { display: none; }
+.dlg.beside .field { flex: 1 1 100%; }
+.dlg.beside .opts { flex-direction: row; gap: 18px; padding: 0; }
+
+.dlg .diff-toolbar { margin: 2px 0 0; }
+.dlg .diff-body { border: 1px solid var(--border); border-top: none; }
+
+.dlg-foot .branch { flex: none; max-width: 40%; }
+.dlg-foot .commit-status { min-width: 0; }
+.dlg-foot .btn { height: 28px; }
+#cancelBtn { min-width: 84px; }
+.split-btn { flex: none; display: inline-flex; }
+.split-btn .btn:first-child { min-width: 84px; border-radius: 4px 0 0 4px; }
+.split-btn .btn.dd {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 6px;
+  border-radius: 0 4px 4px 0;
+  border-left: 1px solid var(--vscode-button-separator, rgba(255, 255, 255, 0.3));
+}
+.split-btn .btn.dd .codicon { font-size: 14px; }
+
+/* "Commit ∨" drop-down */
+.menu {
+  position: fixed;
+  z-index: 20;
+  min-width: 200px;
+  padding: 4px;
+  border-radius: 6px;
+  border: 1px solid var(--vscode-menu-border, var(--vscode-widget-border, var(--border)));
+  background: var(--vscode-menu-background, var(--vscode-editorWidget-background));
+  color: var(--vscode-menu-foreground, var(--vscode-foreground));
+  box-shadow: 0 4px 16px var(--vscode-widget-shadow, rgba(0, 0, 0, 0.36));
+}
+.menu[hidden] { display: none; }
+.menu .item {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: 26px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.menu .item:hover, .menu .item:focus {
+  outline: none;
+  background: var(--vscode-menu-selectionBackground, var(--vscode-list-activeSelectionBackground));
+  color: var(--vscode-menu-selectionForeground, var(--vscode-list-activeSelectionForeground));
+}
+.menu .kbd { margin-left: auto; padding-left: 28px; opacity: 0.7; }

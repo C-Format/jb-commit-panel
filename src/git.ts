@@ -118,6 +118,16 @@ export class Git {
     }
   }
 
+  /** Messages of the last `count` commits, newest first. */
+  async recentMessages(root: string, count: number): Promise<string[]> {
+    try {
+      const out = await this.text(root, ['log', `-${count}`, '--format=%B%x00']);
+      return out.split('\0').map((m) => m.trim()).filter(Boolean);
+    } catch {
+      return []; // no commits yet
+    }
+  }
+
   /**
    * Commit exactly the given files, JetBrains-style: their working-tree content goes into the
    * commit regardless of what is staged, and other staged changes stay staged but uncommitted.
@@ -126,11 +136,11 @@ export class Git {
     const { message, amend, files } = opts;
     const literal = ['--literal-pathspecs'];
     const fromStdin = ['--pathspec-from-file=-', '--pathspec-file-nul'];
+    const extra: string[] = [];
+    if (opts.signOff) extra.push('--signoff');
+    if (opts.author) extra.push(`--author=${opts.author}`);
 
-    const untracked = files.filter((f) => f.kind === 'unversioned' || f.kind === 'conflict').map((f) => f.path);
-    if (untracked.length) {
-      await this.run(root, [...literal, 'add', ...fromStdin], { input: untracked.join('\0') });
-    }
+    await this.add(root, files.filter((f) => f.kind === 'unversioned' || f.kind === 'conflict').map((f) => f.path));
 
     const pathspecs = commitPathspecs(files);
     if (await isInSequencerState(gitDir)) {
@@ -138,11 +148,11 @@ export class Git {
       if (pathspecs.length) {
         await this.run(root, [...literal, 'add', '-A', ...fromStdin], { input: pathspecs.join('\0') });
       }
-      await this.run(root, ['commit', '-m', message]);
+      await this.run(root, ['commit', '-m', message, ...extra]);
       return;
     }
 
-    const args = [...literal, 'commit', '--only', '-m', message];
+    const args = [...literal, 'commit', '--only', '-m', message, ...extra];
     if (amend) args.push('--amend');
     if (pathspecs.length) {
       args.push(...fromStdin);
@@ -150,6 +160,14 @@ export class Git {
     } else {
       await this.run(root, args); // amend message only
     }
+  }
+
+  /** JetBrains "Add to VCS": `git add` of the given paths (unversioned files become added). */
+  async add(root: string, paths: string[]): Promise<void> {
+    if (!paths.length) return;
+    await this.run(root, ['--literal-pathspecs', 'add', '--pathspec-from-file=-', '--pathspec-file-nul'], {
+      input: paths.join('\0'),
+    });
   }
 
   /** JetBrains "Rollback": bring files back to their HEAD state. Unversioned files are left alone. */
@@ -189,6 +207,10 @@ export interface CommitOptions {
   message: string;
   amend: boolean;
   files: FileEntry[];
+  /** Add a Signed-off-by trailer (git commit --signoff). */
+  signOff?: boolean;
+  /** Override the author: "Name <email>" (git commit --author). */
+  author?: string;
 }
 
 export function commitPathspecs(files: FileEntry[]): string[] {

@@ -1,0 +1,54 @@
+// Runs inside an isolated VS Code started by test/vscode.run.mjs (--extensionTestsPath).
+// Drives the real extension through its commands and writes the results to JBCP_ITEST_OUT.
+const vscode = require('vscode');
+const cp = require('node:child_process');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+exports.run = async () => {
+  const modal = process.env.JBCP_ITEST_MODE === 'modal';
+  const ws = vscode.workspace.workspaceFolders[0].uri.fsPath;
+  const checks = [];
+  const check = (label, ok, detail) => checks.push({ label, ok: !!ok, detail });
+  const dialogTabs = () => vscode.window.tabGroups.all.flatMap((g) =>
+    g.tabs.filter((t) => t.label === 'Commit Changes').map(() => g.viewColumn));
+  const git = (...args) => cp.execFileSync('git', args, { cwd: ws, encoding: 'utf8' });
+
+  try {
+    await vscode.extensions.getExtension('DrFormat.jb-commit-panel').activate();
+    await vscode.commands.executeCommand('vscode.open', vscode.Uri.file(path.join(ws, 'a.txt')));
+    await vscode.commands.executeCommand('jbCommitPanel.localChanges.focus');
+    await sleep(3000);
+
+    await vscode.commands.executeCommand('jbCommitPanel.commit');
+    await sleep(2500);
+    let tabs = dialogTabs();
+    check('Commit… opens one Commit Changes editor', tabs.length === 1, tabs);
+    if (modal) check('…in its own (modal) group, not over a.txt', tabs[0] !== 1, tabs);
+    else check('…as a tab of the active group (useModal off)', tabs[0] === 1, tabs);
+
+    await vscode.commands.executeCommand('jbCommitPanel.ctx.commitFile', { webviewSection: 'file', path: 'a.txt', group: 'changes' });
+    await sleep(1500);
+    tabs = dialogTabs();
+    check('Commit File… again reuses the open dialog', tabs.length === 1, tabs);
+
+    await vscode.commands.executeCommand('jbCommitPanel.ctx.addToVcs', { webviewSection: 'file', path: 'new.txt', group: 'unversioned' });
+    await sleep(1500);
+    const status = git('status', '--porcelain');
+    check('Add to VCS stages the unversioned file', /^A {2}new\.txt$/m.test(status), status);
+    check('Add to VCS leaves the dialog open', dialogTabs().length === 1, dialogTabs());
+
+    await vscode.commands.executeCommand('workbench.action.closeModalEditor');
+    await sleep(800);
+    tabs = dialogTabs();
+    if (modal) check('closeModalEditor closes it (it really is modal)', tabs.length === 0, tabs);
+    else check('closeModalEditor leaves the tab alone', tabs.length === 1, tabs);
+  } catch (e) {
+    check('no exceptions', false, String(e?.stack ?? e));
+  } finally {
+    git('reset', '-q');
+    fs.writeFileSync(process.env.JBCP_ITEST_OUT, JSON.stringify(checks, null, 1));
+  }
+};

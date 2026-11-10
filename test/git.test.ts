@@ -78,6 +78,33 @@ async function main() {
     assert.ok(sh(root, 'show', '--name-only', '--format=', 'HEAD').includes('dir/c.txt'));
     assert.equal(sh(root, 'diff', '--cached', '--name-only').trim(), 'b.txt', 'staged b.txt untouched by amend');
 
+    // Commit dialog options: sign-off and another author.
+    write(root, 'dir/c.txt', 'c3\n');
+    files = await git.status(root);
+    await git.commit(root, gitDir, {
+      message: 'signed',
+      amend: false,
+      files: files.filter((f) => f.path === 'dir/c.txt'),
+      signOff: true,
+      author: 'Other Person <other@example.com>',
+    });
+    assert.equal(sh(root, 'log', '-1', '--format=%an <%ae>').trim(), 'Other Person <other@example.com>');
+    assert.match(sh(root, 'log', '-1', '--format=%B'), /^Signed-off-by: Test <test@example.com>$/m);
+    assert.equal(sh(root, 'diff', '--cached', '--name-only').trim(), 'b.txt', 'staged b.txt still not committed');
+    assert.deepEqual((await git.recentMessages(root, 2)).map((m) => m.split('\n')[0]), ['signed', 'message only']);
+
+    // Add to VCS: an unversioned file becomes added (moves to Changes); glob characters are literal.
+    write(root, 'later[1].txt', 'later\n');
+    write(root, 'later1.txt', 'not me\n');
+    await git.add(root, ['later[1].txt']);
+    files = await git.status(root);
+    assert.equal(files.find((f) => f.path === 'later[1].txt')?.kind, 'added');
+    assert.equal(files.find((f) => f.path === 'later[1].txt')?.group, 'changes');
+    assert.equal(files.find((f) => f.path === 'later1.txt')?.kind, 'unversioned');
+    fs.unlinkSync(path.join(root, 'later1.txt'));
+    sh(root, 'rm', '-q', '--cached', 'later[1].txt');
+    fs.unlinkSync(path.join(root, 'later[1].txt'));
+
     // Rollback: modified (staged), added, deleted.
     write(root, 'added.txt', 'x\n'); sh(root, 'add', 'added.txt');
     fs.unlinkSync(path.join(root, 'a.txt'));

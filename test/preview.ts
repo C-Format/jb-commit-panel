@@ -123,17 +123,31 @@ async function main() {
   const vars = Object.entries<string>(theme.colors ?? {})
     .map(([k, v]) => `--vscode-${k.replace(/\./g, '-')}: ${v};`).join('\n');
 
-  const page = (name: string, uiState: object) => {
+  interface PageOptions {
+    view?: 'panel' | 'dialog';
+    /** Panel: JetBrains' non-modal commit interface (form and checkboxes in the panel). */
+    nonModal?: boolean;
+    /** Panel: persisted webview state. */
+    ui?: object;
+    /** Dialog: the dialogInit message. */
+    init?: object;
+    /** Runs 400 ms after the page loaded, e.g. to open a menu before the screenshot. */
+    script?: string;
+  }
+
+  const page = (name: string, o: PageOptions) => {
+    const view = o.view ?? 'panel';
     const html = `<!DOCTYPE html><html><head><meta charset="UTF-8">
 <link rel="stylesheet" href="file://${root}/media/webview.css">
 <style>:root{${vars}
 --vscode-font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; --vscode-font-size: 13px;
 --vscode-editor-font-family: "JetBrains Mono", Menlo, monospace; --vscode-editor-font-size: 13px; --vscode-editor-font-weight: normal;}</style>
-</head><body class="vscode-dark"><div id="app"></div>
+</head><body class="vscode-dark" data-view="${view}"${o.nonModal ? ' data-non-modal' : ''}><div id="app"></div>
 <script>
 const STATE = ${JSON.stringify(state)};
 const PALETTE = ${JSON.stringify(palette)};
-const UI = ${JSON.stringify(uiState)};
+const UI = ${JSON.stringify(o.ui ?? {})};
+const INIT = ${JSON.stringify(o.init ?? null)};
 const DIFF = ${JSON.stringify(diff(0, ''))};
 window.__sent = [];
 window.acquireVsCodeApi = () => ({
@@ -141,10 +155,16 @@ window.acquireVsCodeApi = () => ({
   setState: () => {},
   postMessage: (m) => {
     window.__sent.push(m);
-    if (m.type === 'ready') { window.postMessage({ type: 'palette', palette: PALETTE }, '*'); window.postMessage(STATE, '*'); }
+    if (m.type === 'ready') {
+      if (INIT) window.postMessage(INIT, '*');
+      else window.postMessage({ type: 'config', nonModalCommit: ${!!o.nonModal} }, '*');
+      window.postMessage({ type: 'palette', palette: PALETTE }, '*');
+      window.postMessage(STATE, '*');
+    }
     if (m.type === 'requestDiff') window.postMessage({ ...DIFF, requestId: m.requestId, path: m.path, origLabel: '3e4bc481  ' + m.path }, '*');
   },
 });
+${o.script ? `window.addEventListener('load', () => setTimeout(() => { ${o.script} }, 400));` : ''}
 </script>
 <script src="file://${root}/media/webview.js"></script>
 </body></html>`;
@@ -152,9 +172,21 @@ window.acquireVsCodeApi = () => ({
   };
 
   const base = { leftWidth: 520, selected: 'f:packaging/distribute_cameras.py', collapse: true };
-  page('unified', { ...base, mode: 'unified', message: 'Распределение камер: режим --apply' });
-  page('split', { ...base, mode: 'split' });
-  page('tree', { ...base, mode: 'unified', groupByDir: true, collapse: false });
+  page('unified', { ui: { ...base, mode: 'unified' } });
+  page('split', { ui: { ...base, mode: 'split' } });
+  page('tree', { ui: { ...base, mode: 'unified', groupByDir: true, collapse: false } });
+  page('nonmodal', { nonModal: true, ui: { ...base, mode: 'unified', message: 'Распределение камер: режим --apply' } });
+
+  const init = {
+    type: 'dialogInit', included: ['packaging/api_camera_sync.py'], push: false,
+    message: '', author: '', prefs: {},
+  };
+  page('dialog', { view: 'dialog', init });
+  page('dialog-menu', {
+    view: 'dialog',
+    init: { ...init, included: null, message: 'Распределение камер: режим --apply' },
+    script: `document.getElementById('commitMore').click();`,
+  });
   console.log(JSON.stringify({ outDir, palette, sampleIcon: files[2].icon, folder }, null, 1));
 }
 

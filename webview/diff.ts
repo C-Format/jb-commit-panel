@@ -8,8 +8,9 @@ import { EditorState, type Extension, RangeSetBuilder } from '@codemirror/state'
 import {
   Decoration, type DecorationSet, EditorView, highlightSpecialChars, lineNumbers, ViewPlugin, type ViewUpdate,
 } from '@codemirror/view';
+import type { DiffMode } from '../src/shared/protocol';
 
-export type DiffMode = 'split' | 'unified';
+export type { DiffMode };
 
 export interface DiffOptions {
   original: string;
