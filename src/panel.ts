@@ -17,9 +17,13 @@ import type {
   CommitRequest, DialogPrefs, DiffMessage, FileEntry, FromWebview, StateMessage, SyntaxPalette, ToWebview, ViewKind,
 } from './shared/protocol';
 import { loadSyntaxPalette } from './theme';
-import { errorText, firstLine, makeDiff, MAX_DIFF_BYTES, realPath, TooLarge, webviewHtml } from './util';
+import { errorText, firstLine, makeDiff, MAX_DIFF_BYTES, minimalEdit, realPath, TooLarge, webviewHtml } from './util';
 
 const MAX_UNVERSIONED = 2000;
+/** Larger files are shown in the diff but not edited there. */
+const MAX_EDIT_BYTES = 1024 * 1024;
+const UTF8_BOM = Buffer.from([0xef, 0xbb, 0xbf]);
+const lf = (s: string) => s.replace(/\r\n/g, '\n');
 const MAX_HISTORY = 20;
 const REPO_KEY = 'jbCommitPanel.repo';
 const DRAFT_KEY = 'jbCommitPanel.draft';
@@ -60,6 +64,18 @@ interface Client {
   pending: ToWebview[];
   lastDiff?: { path: string; requestId: number };
   liveDiffTimer?: NodeJS.Timeout;
+  /** Working-tree text (LF) each editable diff was sent with: an edit from the webview starts from it. */
+  diffText: Map<string, string>;
+}
+
+/** A working-tree file as text the diff can edit (see LocalChangesView.workingText). */
+interface WorkingText {
+  /** With LF line ends, like the diff editor has it. */
+  text: string;
+  eol: '\n' | '\r\n';
+  bom: boolean;
+  /** An open document with unsaved changes: edits go into it, not to the disk. */
+  doc?: vscode.TextDocument;
 }
 
 function makeClient(kind: ViewKind, webview: vscode.Webview, isVisible: () => boolean): Client {
@@ -75,6 +91,7 @@ function makeClient(kind: ViewKind, webview: vscode.Webview, isVisible: () => bo
     },
     ready: false,
     pending: [],
+    diffText: new Map(),
   };
 }
 
@@ -360,6 +377,9 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
           client.lastDiff = { path: m.path, requestId: m.requestId };
           await this.sendDiff(client, m.path, m.requestId);
           break;
+        case 'editWorkingFile':
+          await this.editWorkingFile(client, m.path, m.content);
+          break;
         case 'open':
           await this.openFile(m.path);
           break;
@@ -596,7 +616,10 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
 
   private async sendDiff(client: Client, relPath: string, requestId: number): Promise<void> {
     const msg = await this.computeDiff(relPath, requestId);
-    if (msg) this.postTo(client, msg);
+    if (!msg) return;
+    if (msg.editable) client.diffText.set(relPath, lf(msg.modified));
+    else client.diffText.delete(relPath);
+    this.postTo(client, msg);
   }
 
   private async computeDiff(relPath: string, requestId: number): Promise<DiffMessage | undefined> {
@@ -608,10 +631,69 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
     const origLabel = isNew ? 'New file' : `${this.head.short ?? 'HEAD'}  ${origPath}`;
     const modLabel = entry.kind === 'deleted' ? 'Deleted'
       : entry.kind === 'renamed' ? `Current version  ${entry.path}` : 'Current version';
-    return makeDiff({ requestId, path: relPath, origLabel, modLabel }, () => Promise.all([
+    const msg = await makeDiff({ requestId, path: relPath, origLabel, modLabel }, () => Promise.all([
       isNew ? Buffer.alloc(0) : this.git.showHead(root, origPath, MAX_DIFF_BYTES).then((b) => b ?? Buffer.alloc(0)),
       entry.kind === 'deleted' ? Buffer.alloc(0) : this.readWorkingFile(root, entry.path),
     ]));
+    // Like JetBrains, the working-tree side of the diff is editable, with a revert arrow at each change.
+    if (msg.status === 'text' && entry.kind !== 'deleted') {
+      const working = await this.workingText(root, entry.path);
+      if (working && working.text === lf(msg.modified)) msg.editable = true;
+    }
+    return msg;
+  }
+
+  /**
+   * The working-tree file as text the diff can edit: an open document with unsaved changes, or a
+   * UTF-8 file (BOM or not) with one kind of line ends. Null for anything else (binary, another
+   * encoding, mixed line ends, too large), which stays read-only.
+   */
+  private async workingText(root: string, relPath: string): Promise<WorkingText | null> {
+    const abs = path.join(root, relPath);
+    const doc = vscode.workspace.textDocuments.find((d) => d.uri.scheme === 'file' && d.uri.fsPath === abs);
+    if (doc?.isDirty) return { text: lf(doc.getText()), eol: doc.eol === vscode.EndOfLine.CRLF ? '\r\n' : '\n', bom: false, doc };
+    const st = await fs.stat(abs).catch(() => null);
+    if (!st?.isFile() || st.size > MAX_EDIT_BYTES) return null;
+    const bytes = await fs.readFile(abs);
+    const bom = bytes.subarray(0, 3).equals(UTF8_BOM);
+    const body = bom ? bytes.subarray(3) : bytes;
+    const text = body.toString('utf8');
+    if (text.includes('\0') || !Buffer.from(text, 'utf8').equals(body)) return null;
+    const crlf = text.includes('\r\n');
+    if (crlf ? /\r(?!\n)|(?<!\r)\n/.test(text) : text.includes('\r')) return null;
+    return { text: lf(text), eol: crlf ? '\r\n' : '\n', bom };
+  }
+
+  /**
+   * The editable side of a diff changed (typing, a revert arrow): the new text goes into the file, or
+   * into its open document when that has unsaved changes. When the file changed meanwhile, the edit
+   * is dropped and the diff shows the file as it is now.
+   */
+  private async editWorkingFile(client: Client, relPath: string, content: string): Promise<void> {
+    const root = this.root;
+    const entry = this.byPath.get(relPath);
+    if (!root || !entry || entry.kind === 'deleted') return;
+    const expected = client.diffText.get(relPath);
+    const working = await this.workingText(root, relPath);
+    if (expected === undefined || !working || working.text !== expected) {
+      vscode.window.setStatusBarMessage(`$(warning) ${path.basename(relPath)} changed meanwhile: the diff shows it as it is now`, 5000);
+      if (client.lastDiff?.path === relPath) await this.sendDiff(client, relPath, client.lastDiff.requestId);
+      return;
+    }
+    if (content === working.text) return;
+    const next = working.eol === '\n' ? content : content.replace(/\n/g, working.eol);
+    if (working.doc) {
+      const doc = working.doc;
+      const [from, to, insert] = minimalEdit(doc.getText(), next);
+      const edit = new vscode.WorkspaceEdit();
+      edit.replace(doc.uri, new vscode.Range(doc.positionAt(from), doc.positionAt(to)), insert);
+      if (!(await vscode.workspace.applyEdit(edit))) throw new Error(`Could not change ${relPath}`);
+    } else {
+      const bytes = Buffer.from(next, 'utf8');
+      await fs.writeFile(path.join(root, relPath), working.bom ? Buffer.concat([UTF8_BOM, bytes]) : bytes);
+    }
+    client.diffText.set(relPath, content);
+    this.scheduleRefresh();
   }
 
   private async readWorkingFile(root: string, relPath: string): Promise<Buffer> {

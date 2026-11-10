@@ -228,6 +228,7 @@ const DIFF = ${JSON.stringify(diff(0, ''))};
 const LOG = ${JSON.stringify(log)};
 const STASHES = ${JSON.stringify(stashes)};
 const PUSH = ${JSON.stringify(push)};
+const VIEW = ${JSON.stringify(view)};
 window.__sent = [];
 window.acquireVsCodeApi = () => ({
   getState: () => UI,
@@ -240,7 +241,12 @@ window.acquireVsCodeApi = () => ({
       window.postMessage({ type: 'palette', palette: PALETTE }, '*');
       window.postMessage(STATE, '*');
     }
-    if (m.type === 'requestDiff') window.postMessage({ ...DIFF, requestId: m.requestId, path: m.path, origLabel: '3e4bc481  ' + m.path }, '*');
+    // Working-tree diffs are editable; an edit comes back as the next diff, like after a refresh.
+    if (m.type === 'requestDiff') window.postMessage({ ...DIFF, editable: VIEW === 'panel' || VIEW === 'dialog', requestId: m.requestId, path: m.path, origLabel: '3e4bc481  ' + m.path, modified: window.__working?.[m.path] ?? DIFF.modified }, '*');
+    if (m.type === 'editWorkingFile') {
+      (window.__working ??= {})[m.path] = m.content;
+      setTimeout(() => window.postMessage({ ...DIFF, editable: true, requestId: 999, path: m.path, origLabel: '3e4bc481  ' + m.path, modified: m.content, version: 'edit' + m.content.length }, '*'), 60);
+    }
     if (m.type === 'logRefsRequest') window.postMessage({ type: 'logRefs', refs: LOG.refs }, '*');
     if (m.type === 'stashList') window.postMessage({ type: 'stashes', stashes: STASHES }, '*');
     if (m.type === 'stashFilesRequest') window.postMessage({ type: 'stashFiles', hash: m.hash, files: m.hash === STASHES[0].hash ? LOG.files.slice(0, 3) : LOG.files.slice(3), iconCss: '' }, '*');

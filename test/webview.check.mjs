@@ -650,8 +650,10 @@ try {
     await wait(400);
     const prefs = sent('diffPrefs').at(-1)?.prefs;
     key(document.getElementById('dwTree'), { key: 'Escape' });
-    return { files, selected, requested, prefs, cancel: sent('cancel').length, groups: document.querySelectorAll('#dwTree .row.dir').length };
+    return { files, selected, requested, prefs, cancel: sent('cancel').length, groups: document.querySelectorAll('#dwTree .row.dir').length,
+      readOnly: [...document.querySelectorAll('#dwDiff .cm-content')].every((c) => c.contentEditable === 'false') && !document.querySelector('#dwDiff .jb-revert') };
   })()`);
+  check('diff window: a commit is read-only, no revert arrows', r.readOnly, r.readOnly);
   check('diff window: commit files, the asked one selected and shown', r.files === 6 && r.selected === 'distribute_cameras.py' && r.requested === 'packaging/distribute_cameras.py', r);
   check('diff window: grouping toggles and is remembered', r.groups === 0 && r.prefs?.groupByDir === false, r);
   check('diff window: Esc closes it', r.cancel === 1, r.cancel);
@@ -790,6 +792,67 @@ try {
   check('push: Push ∨ → Force Push (Esc closes only the menu)', r.menu && r.menuClosedByEsc && r.runs[3] === 'force:none', r);
   check('push: F4 on a file jumps to its source', JSON.stringify(r.open) === '["backend/urls.py"]', r.open);
   check('push: Esc cancels', r.cancel === 1, r.cancel);
+
+  // ------------------------------------------------------------ editable working-tree diff, revert arrows
+  await open('unified', 1600, 560);
+  await evaluate(helpers);
+  r = await evaluate(`(async () => {
+    await wait(300);
+    const pane = document.getElementById('diffPane');
+    const count = () => pane.querySelector('.diff-count').textContent;
+    const edits = () => sent('editWorkingFile');
+    pane.querySelector('.cm-editor').__kept = true;
+    // The gutter's first element is an invisible spacer that sets its width.
+    const arrows = [...pane.querySelectorAll('.jb-revert-gutter .jb-revert')].filter((a) => getComputedStyle(a.parentElement).visibility !== 'hidden');
+    const before = { editable: pane.querySelector('.cm-content').contentEditable, arrows: arrows.length, count: count() };
+    arrows[0].dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+    await wait(20);
+    const reverted = { count: count(), sentYet: edits().length };
+    await wait(450);
+    const e1 = edits().at(-1);
+    const revert = { ...reverted, sent: edits().length, path: e1?.path, old: e1?.content.includes('Проверяешь глазами'), stillNew: e1?.content.includes('Без --apply') };
+    // Typing: the LIMIT line gets an X in front.
+    const line = [...pane.querySelectorAll('.cm-line')].find((l) => l.textContent.startsWith('LIMIT'));
+    const text = document.createTreeWalker(line, NodeFilter.SHOW_TEXT).nextNode();
+    pane.querySelector('.cm-content').focus();
+    const range = document.createRange();
+    range.setStart(text, 0);
+    range.collapse(true);
+    getSelection().removeAllRanges();
+    getSelection().addRange(range);
+    document.execCommand('insertText', false, 'X');
+    await wait(450);
+    const typed = edits().at(-1)?.content.includes('XLIMIT = 48');
+    const leaked = [];
+    const listen = (e) => leaked.push(e.code);
+    window.addEventListener('keydown', listen);
+    key(pane.querySelector('.cm-content'), { key: 'z', code: 'KeyZ', metaKey: true });
+    window.removeEventListener('keydown', listen);
+    await wait(450);
+    const undone = !edits().at(-1)?.content.includes('XLIMIT');
+    return { before, revert, typed, undone, leaked, kept: pane.querySelector('.cm-editor').__kept === true };
+  })()`);
+  check('editable diff: the working-tree side is editable, with a revert arrow at each change', r.before.editable === 'true' && r.before.arrows >= 2 && r.before.count === '4 differences', r.before);
+  check('editable diff: the arrow reverts its change at once, the file gets it after a pause', r.revert.count === '3 differences' && r.revert.sentYet === 0
+    && r.revert.sent === 1 && r.revert.path === 'packaging/distribute_cameras.py' && r.revert.old && !r.revert.stillNew, r.revert);
+  check('editable diff: typing goes to the file', r.typed === true, r.typed);
+  check('editable diff: ⌘Z undoes in the diff and stays out of VS Code', r.undone && !r.leaked.includes('KeyZ'), r);
+  check('editable diff: the file coming back does not redraw the editor', r.kept, r.kept);
+
+  await open('split', 1600, 560);
+  await evaluate(helpers);
+  r = await evaluate(`(async () => {
+    await wait(300);
+    const pane = document.getElementById('diffPane');
+    const arrows = pane.querySelectorAll('.cm-merge-revert .jb-revert');
+    const editable = [...pane.querySelectorAll('.cm-content')].map((c) => c.contentEditable);
+    arrows[0].dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+    await wait(450);
+    const e = sent('editWorkingFile').at(-1);
+    return { arrows: arrows.length, editable, count: pane.querySelector('.diff-count').textContent, old: e?.content.includes('Проверяешь глазами'), stillNew: e?.content.includes('Без --apply') };
+  })()`);
+  check('editable diff, side-by-side: » between the sides, only the right side editable', r.arrows >= 2 && r.editable.join() === 'false,true', r);
+  check('editable diff, side-by-side: » reverts the change into the file', r.count === '3 differences' && r.old && !r.stillNew, r);
 
   // ------------------------------------------------------------ a stopped rebase / merge in Local Changes
   await open('rebasing', 1400, 420);

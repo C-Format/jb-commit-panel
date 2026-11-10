@@ -6,6 +6,7 @@ A JetBrains-style **Git** tool window for VS Code: **Local Changes** with the di
 
 - Changes, Unversioned Files and Merge Conflicts, with file icons from your icon theme and status colors, as a flat list or grouped by directory.
 - Diff preview next to the list: unified or side-by-side, unchanged fragments collapsed, changed words highlighted.
+- The diff is editable, like in JetBrains IDEs: type in the current version of the file, or revert one change with its arrow (↶ next to the line numbers in the unified view, » between the sides in side-by-side). The edits go straight to the file, or into its open editor when that has unsaved changes. ⌘Z in the diff undoes them.
 - Commit with **Commit File…** in the context menu, the Commit button on the toolbar or ⌘K.
 
 The **Commit Changes** dialog opens above the whole window. Drag it by its title and resize it; next time it opens at the same size. It has:

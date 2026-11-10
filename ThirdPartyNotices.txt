@@ -1,6 +1,7 @@
 JB Commit Panel includes the following third-party software. Their licenses follow.
 
 @codemirror/autocomplete 6.20.4 (MIT)
+@codemirror/commands 6.11.1 (MIT)
 @codemirror/lang-cpp 6.0.3 (MIT)
 @codemirror/lang-css 6.3.1 (MIT)
 @codemirror/lang-html 6.4.12 (MIT)

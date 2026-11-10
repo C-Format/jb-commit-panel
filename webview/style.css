@@ -338,7 +338,9 @@ body.busy .commit-status::before {
   border-radius: 6px;
 }
 .file-pos { color: var(--vscode-textLink-foreground); padding: 0 4px; white-space: nowrap; }
-.diff-count { color: var(--vscode-foreground); padding: 0 8px; white-space: nowrap; }
+/* In a narrow pane the count gives way first, the buttons stay. */
+.diff-count { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--vscode-foreground); padding: 0 8px; white-space: nowrap; }
+.diff-toolbar { min-width: 0; overflow: hidden; }
 .spacer { flex: 1; }
 .seg { display: inline-flex; gap: 2px; padding: 2px; border-radius: 6px; background: var(--vscode-input-background); }
 .seg .tb { width: 30px; }
@@ -895,6 +897,22 @@ body[data-view="push"] {
   font: inherit;
 }
 .push-foot select:disabled { opacity: 0.5; }
+
+/* ------------------------------------------------------------ revert arrows of an editable (working-tree) diff */
+
+/* » in the column between the sides, ↶ in a gutter of the unified view, like JetBrains. */
+.cm-merge-revert { background: var(--vscode-editorGutter-background, var(--vscode-editor-background)); }
+.cm-merge-revert button.jb-revert {
+  padding: 0;
+  color: var(--vscode-textLink-foreground);
+  font-family: var(--vscode-editor-font-family);
+  font-size: 15px;
+  line-height: 1.4;
+  opacity: 0.75;
+}
+.jb-revert-gutter .cm-gutterElement { display: flex; align-items: center; padding: 0 3px 0 1px; }
+.jb-revert-gutter .jb-revert { font-size: 13px; color: var(--vscode-textLink-foreground); opacity: 0.75; cursor: pointer; }
+.cm-merge-revert button.jb-revert:hover, .jb-revert-gutter .jb-revert:hover { opacity: 1; }
 
 /* ------------------------------------------------------------ a stopped rebase / merge / cherry-pick / revert */
 

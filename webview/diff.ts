@@ -1,12 +1,15 @@
-// Read-only diff viewer (side-by-side or unified) built on @codemirror/merge, colored like JetBrains:
-// modified lines blue, inserted green, deleted gray.
+// Diff viewer (side-by-side or unified) built on @codemirror/merge, colored like JetBrains: modified
+// lines blue, inserted green, deleted gray. Read-only, except a working-tree file: then its side can be
+// edited and every change has a revert arrow (» between the sides, ↶ in the unified gutter).
+import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
 import {
   Change, type Chunk, diff as rawDiff, getChunks, goToNextChunk, goToPreviousChunk, MergeView, presentableDiff,
-  unifiedMergeView,
+  rejectChunk, unifiedMergeView,
 } from '@codemirror/merge';
-import { EditorState, type Extension, RangeSetBuilder } from '@codemirror/state';
+import { EditorState, type Extension, Prec, RangeSetBuilder } from '@codemirror/state';
 import {
-  Decoration, type DecorationSet, EditorView, highlightSpecialChars, lineNumbers, ViewPlugin, type ViewUpdate,
+  Decoration, type DecorationSet, EditorView, gutter, GutterMarker, highlightSpecialChars, keymap, lineNumbers,
+  ViewPlugin, type ViewUpdate,
 } from '@codemirror/view';
 import type { DiffMode } from '../src/shared/protocol';
 
@@ -21,6 +24,8 @@ export interface DiffOptions {
   highlight: Extension;
   dark: boolean;
   scrollTop?: number;
+  /** The right side is the working-tree file: editable, with revert arrows; `onChange` gets its edits. */
+  editable?: { onChange(change: { content?: string; count: number }): void };
 }
 
 type Side = 'a' | 'b' | 'u';
@@ -149,6 +154,79 @@ function chunkKinds(side: Side): Extension {
   }, { decorations: (v) => v.decorations });
 }
 
+/** ↶ in the unified view's gutter, at the first line of each change. */
+class RevertMarker extends GutterMarker {
+  toDOM(): Node {
+    const el = document.createElement('span');
+    el.className = 'jb-revert codicon codicon-discard';
+    el.title = 'Revert';
+    return el;
+  }
+}
+const revertMarker = new RevertMarker();
+
+const chunkLine = (state: EditorState, ch: Chunk) => state.doc.lineAt(Math.min(ch.fromB, state.doc.length)).from;
+
+function revertGutter(): Extension {
+  return gutter({
+    class: 'jb-revert-gutter',
+    markers: (view) => {
+      const builder = new RangeSetBuilder<GutterMarker>();
+      let last = -1;
+      for (const ch of getChunks(view.state)?.chunks ?? []) {
+        const at = chunkLine(view.state, ch);
+        if (at <= last) continue;
+        builder.add(at, at, revertMarker);
+        last = at;
+      }
+      return builder.finish();
+    },
+    initialSpacer: () => revertMarker,
+    domEventHandlers: {
+      mousedown: (view, line, event) => {
+        if (!(event.target as HTMLElement).closest('.jb-revert')) return false;
+        const ch = getChunks(view.state)?.chunks.find((c) => chunkLine(view.state, c) === line.from);
+        if (!ch) return false;
+        rejectChunk(view, ch.fromB);
+        event.preventDefault();
+        return true;
+      },
+    },
+  });
+}
+
+/** » between the sides: the chunk of the right side gets the left side's text back. */
+function revertButton(): HTMLElement {
+  const b = document.createElement('button');
+  b.className = 'jb-revert';
+  b.title = 'Revert';
+  b.setAttribute('aria-label', 'Revert');
+  b.textContent = '»';
+  return b;
+}
+
+/** Undo and redo stay in the diff: the webview would hand them to VS Code otherwise. */
+const isUndoRedo = (e: KeyboardEvent) => (e.metaKey || e.ctrlKey) && !e.altKey && (e.code === 'KeyZ' || e.code === 'KeyY');
+
+function editing(onChange: NonNullable<DiffOptions['editable']>['onChange']): Extension {
+  return [
+    history(),
+    keymap.of([...defaultKeymap, ...historyKeymap]),
+    // Before the keymap: once it handles ⌘Z, later handlers don't run.
+    Prec.highest(EditorView.domEventHandlers({
+      keydown: (e) => {
+        if (isUndoRedo(e)) e.stopPropagation();
+        return false;
+      },
+    })),
+    EditorView.updateListener.of((u) => {
+      const chunksChanged = getChunks(u.state)?.chunks !== getChunks(u.startState)?.chunks;
+      if (!u.docChanged && !chunksChanged) return;
+      onChange({ content: u.docChanged ? u.state.doc.toString() : undefined, count: getChunks(u.state)?.chunks.length ?? 0 });
+    }),
+  ];
+}
+
 function editorTheme(dark: boolean): Extension {
   return EditorView.theme({
     '&': {
@@ -185,12 +263,20 @@ export class DiffViewer {
     return this.merge?.dom ?? this.unified?.scrollDOM;
   }
 
+  /** Text of the editable side (what the working-tree file is to become); undefined when read-only. */
+  editedText(): string | undefined {
+    if (!this.editable) return undefined;
+    return (this.merge?.b ?? this.unified)?.state.doc.toString();
+  }
+
+  private editable = false;
+
   /** Renders the diff and returns the number of differences. */
   render(o: DiffOptions): number {
     this.destroy();
+    this.editable = !!o.editable;
+    const readOnly: Extension[] = [EditorState.readOnly.of(true), EditorView.editable.of(false)];
     const common: Extension[] = [
-      EditorState.readOnly.of(true),
-      EditorView.editable.of(false),
       lineNumbers(),
       highlightSpecialChars(),
       EditorState.tabSize.of(4),
@@ -198,19 +284,21 @@ export class DiffViewer {
       o.language ?? [],
       editorTheme(o.dark),
     ];
+    const working = o.editable ? editing(o.editable.onChange) : readOnly;
     const collapse = o.collapse ? { margin: 3, minSize: 4 } : undefined;
     const diffConfig = DIFF_CONFIG;
     let count: number;
     if (o.mode === 'split') {
       this.merge = new MergeView({
-        a: { doc: o.original, extensions: [...common, chunkKinds('a')] },
-        b: { doc: o.modified, extensions: [...common, chunkKinds('b')] },
+        a: { doc: o.original, extensions: [...common, ...readOnly, chunkKinds('a')] },
+        b: { doc: o.modified, extensions: [...common, working, chunkKinds('b')] },
         parent: this.host,
         orientation: 'a-b',
         highlightChanges: true,
         gutter: false,
         collapseUnchanged: collapse,
         diffConfig,
+        ...(o.editable ? { revertControls: 'a-to-b' as const, renderRevertControl: revertButton } : {}),
       });
       count = getChunks(this.merge.b.state)?.chunks.length ?? 0;
     } else {
@@ -220,6 +308,8 @@ export class DiffViewer {
           doc: o.modified,
           extensions: [
             ...common,
+            working,
+            o.editable ? revertGutter() : [],
             unifiedMergeView({
               original: o.original,
               highlightChanges: true,
@@ -255,6 +345,7 @@ export class DiffViewer {
     this.unified?.destroy();
     this.merge = undefined;
     this.unified = undefined;
+    this.editable = false;
     this.host.textContent = '';
   }
 }

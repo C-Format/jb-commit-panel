@@ -18,6 +18,20 @@ export function errorText(e: unknown): string {
   return typeof err?.message === 'string' ? err.message : String(e);
 }
 
+/** The smallest replacement that turns `a` into `b`: [from, to) of `a` and the text to put there. */
+export function minimalEdit(a: string, b: string): [number, number, string] {
+  let start = 0;
+  const max = Math.min(a.length, b.length);
+  while (start < max && a.charCodeAt(start) === b.charCodeAt(start)) start++;
+  let endA = a.length;
+  let endB = b.length;
+  while (endA > start && endB > start && a.charCodeAt(endA - 1) === b.charCodeAt(endB - 1)) {
+    endA--;
+    endB--;
+  }
+  return [start, endA, b.slice(start, endB)];
+}
+
 export function firstLine(s: string): string {
   return s.split('\n').find((l) => l.trim())?.trim() ?? s;
 }

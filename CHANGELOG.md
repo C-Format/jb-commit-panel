@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.10.0
+
+- The Local Changes diff (and the one in the Commit Changes dialog) is editable: type in the current version of the file, or revert a single change with its arrow (↶ in the unified view, » between the sides in side-by-side). Edits go to the file, or into its open editor when that has unsaved changes.
+- In a narrow diff pane the "N differences" text gives way, so the side-by-side / unified buttons stay visible.
+
 ## 0.9.0
 
 - Log, commits: **Edit Commit Message…** (F2), **Drop Commit…** and **Interactively Rebase from Here…** with a dialog to pick, reword, squash, fixup, drop and reorder the commits.

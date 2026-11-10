@@ -66,6 +66,11 @@ export interface DiffMessage {
   version: string;
   /** Which diff pane of the panel asked: Local Changes (default) or the Stash tab. */
   pane?: 'stash';
+  /**
+   * The right side is the working-tree file and can be edited, with a revert arrow at each change
+   * (Local Changes and the commit dialog; not for binary, too large or non-UTF-8 files).
+   */
+  editable?: boolean;
 }
 
 export type SyntaxCategory =
@@ -327,6 +332,8 @@ export type FromWebview =
   | { type: 'ready' }
   | { type: 'refresh' }
   | { type: 'requestDiff'; requestId: number; path: string }
+  /** The editable right side of a working-tree diff changed (typing, a revert arrow): its whole new text. */
+  | { type: 'editWorkingFile'; path: string; content: string }
   | { type: 'open'; path: string }
   | { type: 'rollback'; paths: string[] }
   | { type: 'addToVcs'; paths: string[] }

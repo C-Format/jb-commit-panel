@@ -26,6 +26,10 @@ export interface DiffHost {
   fetch?(path: string, requestId: number): void;
 }
 
+/** Edits of the working-tree side go to the extension after this pause in typing. */
+const EDIT_DELAY = 300;
+const lf = (s: string) => s.replace(/\r\n/g, '\n');
+
 const btn = (act: string, codicon: string, title: string) =>
   `<button class="tb" data-act="${act}" title="${attr(title)}" aria-label="${attr(title)}">${icon(codicon)}</button>`;
 
@@ -40,6 +44,9 @@ export class DiffPane {
   private seq = 0;
   private timer?: number;
   private palette: SyntaxPalette = {};
+  /** An edit of the working-tree side waiting to be sent, and the last few texts sent. */
+  private edit?: { path: string; content: string; timer: number };
+  private sent: string[] = [];
   private dark = isDark();
   private highlight: Extension = buildHighlight({}, this.dark);
 
@@ -110,7 +117,10 @@ export class DiffPane {
   /** Asks the extension for the diff of a file; repeated calls for the same file refresh it. */
   request(path: string): void {
     if (!this.host.enabled()) return;
-    if (this.current?.path !== path) this.current = { path, requestId: 0 };
+    if (this.current?.path !== path) {
+      this.flushEdit();
+      this.current = { path, requestId: 0 };
+    }
     clearTimeout(this.timer);
     this.timer = window.setTimeout(() => {
       const requestId = ++this.seq;
@@ -123,6 +133,11 @@ export class DiffPane {
   onDiff(m: DiffMessage): void {
     const cur = this.current;
     if (!cur || m.path !== cur.path || m.requestId < cur.requestId) return;
+    if (this.keepsEdits(m)) {
+      cur.msg = m;
+      cur.renderKey = this.renderKey(m);
+      return;
+    }
     const renderKey = this.renderKey(m);
     const samePath = cur.msg?.path === m.path;
     cur.msg = m;
@@ -133,6 +148,7 @@ export class DiffPane {
 
   showEmpty(text: string): void {
     clearTimeout(this.timer);
+    this.flushEdit();
     this.viewer.destroy();
     this.current = null;
     this.emptyEl.textContent = text;
@@ -171,10 +187,47 @@ export class DiffPane {
     const m = this.current?.msg;
     if (!m || !this.current) return;
     this.current.renderKey = this.renderKey(m);
-    this.render(m, true);
+    // Edits the extension hasn't sent back yet stay in the redrawn editor.
+    const edited = m.editable ? this.viewer.editedText() : undefined;
+    this.render(edited === undefined ? m : { ...m, modified: edited }, true);
   }
 
   // ---------------------------------------------------------------- internals
+
+  /**
+   * A diff of the file being edited that the editor already has, or that its own newer edits (sent or
+   * waiting) will replace: redrawing would only move the cursor and drop keystrokes.
+   */
+  private keepsEdits(m: DiffMessage): boolean {
+    const prev = this.current?.msg;
+    const text = this.viewer.editedText();
+    if (!m.editable || !prev?.editable || prev.path !== m.path || text === undefined) return false;
+    if (lf(prev.original) !== lf(m.original)) return false;
+    const incoming = lf(m.modified);
+    return incoming === text || this.edit?.path === m.path || this.sent.includes(incoming);
+  }
+
+  private onEdit(path: string, change: { content?: string; count: number }): void {
+    this.setCount(change.count);
+    if (change.content === undefined) return;
+    if (this.edit && this.edit.path !== path) this.flushEdit();
+    if (this.edit) clearTimeout(this.edit.timer);
+    this.edit = { path, content: change.content, timer: window.setTimeout(() => this.flushEdit(), EDIT_DELAY) };
+  }
+
+  /** Sends the waiting edit now (another file is about to be shown, or the pause is over). */
+  private flushEdit(): void {
+    const e = this.edit;
+    if (!e) return;
+    clearTimeout(e.timer);
+    this.edit = undefined;
+    this.sent = [...this.sent.slice(-4), e.content];
+    post({ type: 'editWorkingFile', path: e.path, content: e.content });
+  }
+
+  private setCount(count: number): void {
+    this.countEl.textContent = count === 0 ? 'No differences' : `${count} difference${count === 1 ? '' : 's'}`;
+  }
 
   private renderKey(m: DiffMessage): string {
     return `${m.version}|${this.host.prefs.mode}|${this.host.prefs.collapse}`;
@@ -221,6 +274,7 @@ export class DiffPane {
       return;
     }
     this.emptyEl.hidden = true;
+    const path = m.path;
     const count = this.viewer.render({
       original: m.original,
       modified: m.modified,
@@ -230,7 +284,8 @@ export class DiffPane {
       highlight: this.highlight,
       dark: this.dark,
       scrollTop: keepScroll ? this.viewer.scrollTop : 0,
+      editable: m.editable ? { onChange: (change) => this.onEdit(path, change) } : undefined,
     });
-    this.countEl.textContent = count === 0 ? 'No differences' : `${count} difference${count === 1 ? '' : 's'}`;
+    this.setCount(count);
   }
 }
