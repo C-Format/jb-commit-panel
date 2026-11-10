@@ -568,6 +568,44 @@ try {
   check('log: F2 edits the message of the selected commit', r.sent.length === 1 && r.sent[0].hash === r.hash, r);
 
   r = await evaluate(`(async () => {
+    const bar = document.getElementById('lgCompareBar');
+    const loads = () => sent('logLoad');
+    const before = loads().length;
+    reply({ type: 'logCompare', base: 'master', head: 'feature/log' });
+    await wait(50);
+    const shown = { hidden: bar.hidden, text: document.getElementById('lgCompareText').textContent, filter: loads().at(-1).filter, focus: document.activeElement?.id };
+    document.getElementById('lgCompareSwap').click();
+    await wait(30);
+    const swapped = { text: document.getElementById('lgCompareText').textContent, compare: loads().at(-1).filter.compare };
+    document.getElementById('lgCompareClose').click();
+    await wait(30);
+    const closed = { hidden: bar.hidden, compare: loads().at(-1).filter.compare ?? null, branch: loads().at(-1).filter.branch ?? null };
+    // The toolbar button compares the branch selected in the Branches pane.
+    const row = [...document.querySelectorAll('#lgBranchTree .branch-row')].find((e) => e.textContent.trim() === 'log' && JSON.parse(e.dataset.vscodeContext).branchKind === 'local');
+    row.click();
+    document.getElementById('lgCompare').click();
+    await wait(30);
+    const action = sent('logAction').at(-1);
+    // A branch picked in the Branch filter ends the comparison; "All branches" comes without the field.
+    reply({ type: 'logCompare', base: 'master', head: 'feature/log' });
+    await wait(30);
+    reply({ type: 'logPicked', kind: 'branch', filter: { branch: 'master' } });
+    await wait(30);
+    const picked = { hidden: bar.hidden, filter: loads().at(-1).filter };
+    reply({ type: 'logPicked', kind: 'branch', filter: {} });
+    await wait(30);
+    const all = loads().at(-1).filter.branch ?? null;
+    return { loads: loads().length - before, shown, swapped, closed, action, picked, all };
+  })()`);
+  check('log: Compare with Current Branch shows what the list is and loads that range', !r.shown.hidden && r.shown.text === 'Commits in feature/log that are not in master'
+    && r.shown.filter.compare?.base === 'master' && r.shown.filter.compare?.head === 'feature/log' && r.shown.focus === 'lgList', r.shown);
+  check('log: Swap compares the other way', r.swapped.text === 'Commits in master that are not in feature/log' && r.swapped.compare.base === 'feature/log', r.swapped);
+  check('log: closing the comparison shows everything again', r.closed.hidden && r.closed.compare === null && r.closed.branch === null, r.closed);
+  check('log: the compare button takes the selected branch', r.action?.action === 'compare' && r.action.ref === 'feature/log' && r.action.branchKind === 'local', r.action);
+  check('log: a Branch filter ends the comparison', r.picked.hidden && r.picked.filter.branch === 'master' && !r.picked.filter.compare, r.picked);
+  check('log: "All branches" clears the Branch filter (the field arrives dropped)', r.all === null, r.all);
+
+  r = await evaluate(`(async () => {
     const tree = document.getElementById('lgList');
     tree.focus();
     key(tree, { key: 'k', code: 'KeyK', metaKey: true });

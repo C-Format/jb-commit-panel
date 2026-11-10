@@ -1,5 +1,6 @@
 // Helpers shared by the extension modules: error text, webview HTML, diff messages.
 import * as crypto from 'node:crypto';
+import * as fs from 'node:fs/promises';
 import * as fsSync from 'node:fs';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
@@ -42,6 +43,16 @@ export function realPath(p: string): string {
   } catch {
     return path.resolve(p);
   }
+}
+
+/** A working-tree file for a diff: the open document when it has unsaved changes, else the file on disk. */
+export async function readWorkingFile(abs: string): Promise<Buffer> {
+  const doc = vscode.workspace.textDocuments.find((d) => d.uri.scheme === 'file' && d.uri.fsPath === abs);
+  if (doc?.isDirty) return Buffer.from(doc.getText(), 'utf8');
+  const st = await fs.stat(abs);
+  if (st.isDirectory()) throw new Error('This is a directory (submodule?)');
+  if (st.size > MAX_DIFF_BYTES) throw new TooLarge();
+  return fs.readFile(abs);
 }
 
 function isBinary(buf: Buffer): boolean {

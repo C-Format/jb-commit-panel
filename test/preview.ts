@@ -294,6 +294,7 @@ ${o.script ? `window.addEventListener('load', () => setTimeout(() => { ${o.scrip
   const logUi = { tab: 'log', log: { branchesVisible: true, branchesWidth: 230, detailsWidth: 380, filesShare: 0.5, filesGroupByDir: true, branchesCollapsed: [], filter: { text: '', regex: false, matchCase: false } } };
   page('log', { ui: { ...base, ...logUi } });
   page('stash', { ui: { ...base, tab: 'stash', stash: { leftWidth: 520, mode: 'unified', collapse: true, expanded: ['s0'.padEnd(40, '0')] } } });
+  page('log-compare', { ui: { ...base, ...logUi }, script: `window.postMessage({ type: 'logCompare', base: 'master', head: 'feature/log' }, '*');` });
   page('log-selected', { ui: { ...base, ...logUi }, script: `document.querySelector('.commit-row[data-i="3"]').dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));` });
   page('diffwin', {
     view: 'diff',

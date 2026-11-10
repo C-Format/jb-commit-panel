@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.11.0
+
+- Log, branches: **Compare with Current Branch** (the commits of the branch that the current one doesn't have, ⇄ Swap for the other way; also on the toolbar) and **Show Diff with Working Tree**.
+- Log, commits: **Compare with Local**.
+- Fixed: "All branches", "All users" and "All dates" in the filter pickers didn't clear the filter.
+
 ## 0.10.0
 
 - The Local Changes diff (and the one in the Commit Changes dialog) is editable: type in the current version of the file, or revert a single change with its arrow (↶ in the unified view, » between the sides in side-by-side). Edits go to the file, or into its open editor when that has unsaved changes.

@@ -60,6 +60,7 @@ export function activate(ctx: vscode.ExtensionContext): void {
     // Context menu of a commit in the Log.
     cmd('jbCommitPanel.log.copyHash', (c: CommitTarget) => c?.hash && view.log.handle({ type: 'copy', text: c.hash })),
     cmd('jbCommitPanel.log.showDiff', (c: CommitTarget) => c?.hash && view.log.handle({ type: 'logShowDiff', hash: c.hash })),
+    cmd('jbCommitPanel.log.compareLocal', (c: CommitTarget) => c?.hash && view.showWorkingTreeDiff(c.hash, c.hash.slice(0, 8))),
     cmd('jbCommitPanel.log.createPatch', (c: CommitTarget) => view.actions.createPatch(c)),
     cmd('jbCommitPanel.log.cherryPick', (c: CommitTarget) => view.actions.cherryPick(c)),
     cmd('jbCommitPanel.log.checkoutRevision', (c: CommitTarget) => view.actions.checkoutRevision(c)),
@@ -78,6 +79,8 @@ export function activate(ctx: vscode.ExtensionContext): void {
     cmd('jbCommitPanel.branch.checkout', (b: BranchTarget) => view.actions.checkout(b)),
     cmd('jbCommitPanel.branch.newBranch', (b: BranchTarget) => b?.ref && view.actions.newBranch(b.ref)),
     cmd('jbCommitPanel.branch.merge', (b: BranchTarget) => view.actions.merge(b)),
+    cmd('jbCommitPanel.branch.compare', (b: BranchTarget) => b && view.compareWithCurrent(b)),
+    cmd('jbCommitPanel.branch.diffWorkingTree', (b: BranchTarget) => b?.ref && view.showWorkingTreeDiff(b.ref, b.ref)),
     cmd('jbCommitPanel.branch.rebaseOnto', (b: BranchTarget) => view.actions.rebaseOnto(b)),
     cmd('jbCommitPanel.branch.checkoutRebase', (b: BranchTarget) => view.actions.checkoutAndRebase(b)),
     cmd('jbCommitPanel.branch.update', (b: BranchTarget) => view.actions.update(b)),

@@ -83,6 +83,7 @@ export class LogView {
     ${tb('lgNewBranch', 'add', 'New Branch…')}
     ${tb('lgUpdate', 'arrow-down', 'Update Selected')}
     ${tb('lgDelete', 'trash', 'Delete Branch')}
+    ${tb('lgCompare', 'git-compare', 'Compare with Current Branch')}
     <div class="vsep"></div>
     ${tb('lgFetch', 'repo-fetch', 'Fetch')}
   </div>
@@ -105,6 +106,12 @@ export class LogView {
       <button class="filter-btn" id="lgf-paths" data-kind="paths"></button>
       <span class="spacer"></span>
       ${tb('lgRefresh', 'refresh', 'Refresh')}
+    </div>
+    <div class="compare-bar" id="lgCompareBar" hidden>
+      <span class="codicon codicon-git-compare"></span><span class="compare-text" id="lgCompareText"></span>
+      <button class="link-btn" id="lgCompareSwap" title="Swap the branches">⇄ Swap</button>
+      <span class="spacer"></span>
+      ${tb('lgCompareClose', 'close', 'Stop Comparing')}
     </div>
     <div class="commit-list" id="lgList" tabindex="0" role="listbox" data-vscode-context='{"preventDefaultContextMenuItems":true}'>
       <div class="commit-spacer" id="lgSpacer"></div>
@@ -212,11 +219,31 @@ export class LogView {
         if (target) this.reveal(target);
         return true;
       }
-      case 'logPicked':
-        Object.assign(this.ui.filter, m.filter);
+      case 'logPicked': {
+        // Clear what was picked over first: "All branches" etc. come without the field (JSON drops undefined).
+        const f = this.ui.filter;
+        if (m.kind === 'branch') {
+          f.branch = undefined;
+          f.compare = undefined;
+        } else if (m.kind === 'user') f.user = undefined;
+        else if (m.kind === 'date') {
+          f.since = undefined;
+          f.until = undefined;
+          f.dateLabel = undefined;
+        } else f.paths = undefined;
+        Object.assign(f, m.filter);
         this.persist();
         this.syncFilterUi();
         this.reload(true);
+        return true;
+      }
+      case 'logCompare':
+        this.ui.filter.compare = { base: m.base, head: m.head };
+        this.ui.filter.branch = undefined;
+        this.persist();
+        this.syncFilterUi();
+        this.reload(true);
+        this.list.focus();
         return true;
       default:
         return false;
@@ -287,7 +314,10 @@ export class LogView {
       $('lgRows').innerHTML = '';
       empty.hidden = this.loading && !this.loadError;
       empty.classList.toggle('error', !!this.loadError);
-      empty.textContent = this.loadError ?? (this.filtered() || this.ui.filter.branch ? 'No commits matching the filters' : 'No commits yet');
+      const compare = this.ui.filter.compare;
+      empty.textContent = this.loadError
+        ?? (compare ? `No commits in ${compare.head} that are not in ${compare.base}`
+          : this.filtered() || this.ui.filter.branch ? 'No commits matching the filters' : 'No commits yet');
       return;
     }
     empty.hidden = true;
@@ -566,6 +596,24 @@ export class LogView {
       if (t && t.branchKind !== 'head') post({ type: 'logAction', action: 'deleteBranch', ...t });
     });
     $('lgFetch').addEventListener('click', () => post({ type: 'logAction', action: 'fetch' }));
+    $('lgCompare').addEventListener('click', () => {
+      const t = this.selectedBranchTarget();
+      if (t && !t.current && t.branchKind !== 'head') post({ type: 'logAction', action: 'compare', ...t });
+    });
+    $('lgCompareSwap').addEventListener('click', () => {
+      const c = this.ui.filter.compare;
+      if (!c) return;
+      this.ui.filter.compare = { base: c.head, head: c.base };
+      this.persist();
+      this.syncFilterUi();
+      this.reload(true);
+    });
+    $('lgCompareClose').addEventListener('click', () => {
+      this.ui.filter.compare = undefined;
+      this.persist();
+      this.syncFilterUi();
+      this.reload(true);
+    });
     $('lgToggleBranches').addEventListener('click', () => {
       this.ui.branchesVisible = !this.ui.branchesVisible;
       this.persist();
@@ -592,8 +640,10 @@ export class LogView {
 
   private clearFilter(kind: LogPickKind): void {
     const f = this.ui.filter;
-    if (kind === 'branch') f.branch = undefined;
-    else if (kind === 'user') f.user = undefined;
+    if (kind === 'branch') {
+      f.branch = undefined;
+      f.compare = undefined;
+    } else if (kind === 'user') f.user = undefined;
     else if (kind === 'date') {
       f.since = undefined;
       f.until = undefined;
@@ -620,6 +670,11 @@ export class LogView {
     label('user', 'User', f.user);
     label('date', 'Date', f.dateLabel ?? f.since);
     label('paths', 'Paths', f.paths?.join(', '));
+    // JetBrains: "Commits in feature that are not in main", with Swap.
+    $('lgCompareBar').hidden = !f.compare;
+    if (f.compare) {
+      $('lgCompareText').innerHTML = `Commits in <b>${esc(f.compare.head)}</b> that are not in <b>${esc(f.compare.base)}</b>`;
+    }
     this.markBranchFilter();
   }
 
@@ -811,6 +866,7 @@ export class LogView {
   /** Double-click or Enter on a branch: show only its history (the Branch filter). */
   private filterByBranch(ref: string): void {
     this.ui.filter.branch = ref;
+    this.ui.filter.compare = undefined;
     this.persist();
     this.syncFilterUi();
     this.reload(true);

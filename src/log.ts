@@ -112,7 +112,7 @@ export class GitLog {
       return;
     }
     const query: LogQuery = {
-      ref: filter.branch,
+      ref: filter.compare ? `${filter.compare.base}..${filter.compare.head}` : filter.branch,
       text: filter.text.trim() || undefined,
       regex: filter.regex,
       matchCase: filter.matchCase,
@@ -214,7 +214,7 @@ export class GitLog {
     ];
     if (refs.tags.length) items.push(sep('Tags'), ...refs.tags.map((t) => item(t.name, t.name)));
     const pick = await vscode.window.showQuickPick(items, { title: 'Filter by Branch', placeHolder: 'Branch or tag' });
-    return pick && { branch: pick.ref };
+    return pick && { branch: pick.ref, compare: undefined };
   }
 
   private async pickUser(root: string, filter: LogFilter): Promise<Partial<LogFilter> | undefined> {

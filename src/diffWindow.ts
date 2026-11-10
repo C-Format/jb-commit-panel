@@ -1,12 +1,13 @@
 // Diff window of a commit (Log → double-click a changed file): the commit's files on the left and our
 // JetBrains-style diff on the right, in a modal window above VS Code. There is one window; showing
 // another commit replaces its content.
+import * as path from 'node:path';
 import * as vscode from 'vscode';
 import type { Git } from './git';
 import type { IconResolver } from './icons';
 import { modalEditorsEnabled, ModalSize, openModalEditor } from './modal';
 import type { DiffMessage, DiffWindowPrefs, FileEntry, FromWebview, SyntaxPalette, ToWebview } from './shared/protocol';
-import { errorText, makeDiff, MAX_DIFF_BYTES } from './util';
+import { errorText, makeDiff, MAX_DIFF_BYTES, readWorkingFile } from './util';
 
 const DIFF_URI = vscode.Uri.from({ scheme: 'jbcp-diff', path: '/Diff' });
 const PREFS_KEY = 'jbCommitPanel.diffWindowPrefs';
@@ -32,6 +33,9 @@ export interface CommitDiff {
   selected?: string;
   /** Stash with untracked files: where their content is (the stash's third parent). */
   untrackedRev?: string;
+  /** Show Diff with Working Tree / Compare with Local: `parent` (named `parentLabel`) against the files on disk. */
+  workingTree?: boolean;
+  parentLabel?: string;
 }
 
 export class DiffWindow implements vscode.Disposable {
@@ -177,6 +181,7 @@ export class DiffWindow implements vscode.Disposable {
     const root = this.host.root();
     const entry = c?.files.find((f) => f.path === relPath);
     if (!c || !root || !entry) return undefined;
+    if (c.workingTree && c.parent) return workingTreeDiff(this.host.git(), root, entry, c.parent, c.parentLabel ?? c.parent.slice(0, 8), requestId);
     return revisionDiff(this.host.git(), root, entry, c.parent, c.hash, requestId, c.untrackedRev);
   }
 
@@ -188,6 +193,21 @@ export class DiffWindow implements vscode.Disposable {
   dispose(): void {
     this.panel?.dispose();
   }
+}
+
+/** Diff of a file between a revision (`revLabel`, a branch name or a short hash) and the working tree. */
+export function workingTreeDiff(git: Git, root: string, entry: FileEntry, rev: string, revLabel: string, requestId: number): Promise<DiffMessage> {
+  const origPath = entry.origPath ?? entry.path;
+  const isNew = entry.kind === 'added';
+  return makeDiff({
+    requestId,
+    path: entry.path,
+    origLabel: isNew ? 'New file' : `${revLabel}  ${origPath}`,
+    modLabel: entry.kind === 'deleted' ? 'Deleted' : `Working tree  ${entry.path}`,
+  }, () => Promise.all([
+    isNew ? Promise.resolve(Buffer.alloc(0)) : git.showFile(root, rev, origPath, MAX_DIFF_BYTES).then((b) => b ?? Buffer.alloc(0)),
+    entry.kind === 'deleted' ? Promise.resolve(Buffer.alloc(0)) : readWorkingFile(path.join(root, entry.path)),
+  ]));
 }
 
 /**

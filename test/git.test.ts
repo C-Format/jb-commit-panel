@@ -453,6 +453,14 @@ async function main() {
       await git.skipRebaseCommit(hist);
       assert.equal(await git.operationState(hist, histDir), null);
       assert.equal(h('rev-parse', 'other').trim(), h('rev-parse', 'main').trim());
+
+      // Show Diff with Working Tree: the tracked files that differ from a revision, staged or not.
+      write(hist, 'a.txt', 'working\n');
+      write(hist, 'staged-new.txt', 'n\n');
+      h('add', 'staged-new.txt');
+      write(hist, 'untracked.txt', 'u\n');
+      assert.deepEqual((await git.workingTreeChanges(hist, 'side')).map((f) => `${f.kind}:${f.path}`).sort(),
+        ['added:b.txt', 'added:c.txt', 'added:staged-new.txt', 'modified:a.txt']);
     } finally {
       fs.rmSync(hist, { recursive: true, force: true });
     }

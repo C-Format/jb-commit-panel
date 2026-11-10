@@ -140,6 +140,20 @@ exports.run = async () => {
     check('A new branch is pushed and then tracks it', remoteRev('itest-new') === git('rev-parse', 'feat').trim() && upstream === 'origin/itest-new', [remoteRev('itest-new'), upstream]);
     check('Push tags: All pushes the tags', remoteRev('refs/tags/itest-tag') !== '', remoteRev('refs/tags/itest-tag'));
 
+    // Show Diff with Working Tree (a branch) and Compare with Local (a commit): the diff window.
+    const diffWindow = (title) => vscode.window.tabGroups.all.flatMap((g) => g.tabs.filter((t) => t.label === title).map(() => g.viewColumn));
+    fs.writeFileSync(path.join(ws, 'a.txt'), 'changed for the working-tree diff\n');
+    await vscode.commands.executeCommand('jbCommitPanel.branch.diffWorkingTree', { ref: 'feat', branchKind: 'local', current: false });
+    await sleep(2000);
+    tabs = diffWindow('feat ↔ Working Tree');
+    check('Show Diff with Working Tree opens the diff window', tabs.length === 1 && (!modal || tabs[0] !== 1), vscode.window.tabGroups.all.map((g) => g.tabs.map((t) => t.label)));
+    const firstHash = git('rev-list', '--max-parents=0', 'HEAD').trim();
+    await vscode.commands.executeCommand('jbCommitPanel.log.compareLocal', { hash: firstHash });
+    await sleep(1500);
+    check('Compare with Local opens it for the commit', diffWindow(`${firstHash.slice(0, 8)} ↔ Working Tree`).length === 1, vscode.window.tabGroups.all.map((g) => g.tabs.map((t) => t.label)));
+    if (modal) await vscode.commands.executeCommand('workbench.action.closeModalEditor');
+    git('checkout', '--', 'a.txt');
+
     // History edits from the Log, on a branch of their own (main has merges a rebase would flatten).
     const histBase = git('rev-parse', 'HEAD').trim();
     git('checkout', '-q', '-b', 'hist');

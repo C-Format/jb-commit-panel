@@ -161,6 +161,8 @@ export interface LogFilter {
   matchCase: boolean;
   /** Revision to show (a branch, a tag, "HEAD"); none means all branches. */
   branch?: string;
+  /** Compare with Current Branch: the commits of `head` that `base` doesn't have (instead of `branch`). */
+  compare?: { base: string; head: string };
   user?: string;
   since?: string;
   until?: string;
@@ -300,6 +302,8 @@ export type ToWebview =
   | { type: 'logPicked'; kind: LogPickKind; filter: Partial<LogFilter> }
   /** Go to Parent / Child Commit (context menu of a commit). */
   | { type: 'logNavigate'; hash: string; to: 'parent' | 'child' }
+  /** Compare with Current Branch: show the commits of `head` that `base` doesn't have. */
+  | { type: 'logCompare'; base: string; head: string }
   /** Switch the panel to a tab (e.g. Local Changes after a merge stopped on conflicts). */
   | { type: 'showTab'; tab: 'changes' | 'stash' | 'log' }
   // Stash tab of the panel
@@ -364,7 +368,7 @@ export type FromWebview =
   | { type: 'logShowDiff'; hash: string; path?: string }
   /** Log toolbar buttons and the Delete key in the Branches pane. */
   | {
-    type: 'logAction'; action: 'newBranch' | 'update' | 'deleteBranch' | 'fetch';
+    type: 'logAction'; action: 'newBranch' | 'update' | 'deleteBranch' | 'fetch' | 'compare';
     ref?: string; branchKind?: 'head' | 'local' | 'remote'; current?: boolean;
   }
   | { type: 'copy'; text: string }

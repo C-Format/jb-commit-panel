@@ -721,6 +721,32 @@ body[data-view="dialog"] {
 .filter-btn .clear:hover { color: var(--vscode-foreground); background: var(--vscode-toolbar-activeBackground, var(--vscode-toolbar-hoverBackground)); }
 
 .commit-list { flex: 1; position: relative; overflow: auto; outline: none; }
+/* Compare with Current Branch: what the list shows, Swap, close. */
+.compare-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 4px 0 8px;
+  border-bottom: 1px solid var(--border);
+  background: var(--vscode-editorWidget-background, var(--vscode-panel-background));
+  white-space: nowrap;
+}
+.compare-bar[hidden] { display: none; }
+.compare-bar > .codicon { color: var(--muted); }
+.compare-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.compare-text b { font-weight: 600; }
+.link-btn {
+  flex: none;
+  padding: 0 4px;
+  border: 0;
+  background: none;
+  color: var(--vscode-textLink-foreground);
+  font: inherit;
+  cursor: pointer;
+}
+.link-btn:hover { text-decoration: underline; }
 .commit-spacer { width: 1px; }
 .commit-rows { position: absolute; top: 0; left: 0; right: 0; }
 .commit-row {

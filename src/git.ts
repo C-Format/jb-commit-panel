@@ -244,6 +244,11 @@ export class Git {
     return parseNameStatus(await this.text(root, args));
   }
 
+  /** Tracked files that differ between a revision and the working tree (Show Diff with Working Tree). */
+  async workingTreeChanges(root: string, rev: string): Promise<FileEntry[]> {
+    return parseNameStatus(await this.text(root, ['diff', '--no-color', '--no-ext-diff', '-z', '--name-status', '-M', rev, '--']));
+  }
+
   /** Branches (local and remote) that contain a commit. */
   async branchesContaining(root: string, hash: string): Promise<string[]> {
     const out = await this.text(root, ['branch', '--all', '--contains', hash, '--format=%(refname)']);

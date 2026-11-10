@@ -17,7 +17,7 @@ import type {
   CommitRequest, DialogPrefs, DiffMessage, FileEntry, FromWebview, StateMessage, SyntaxPalette, ToWebview, ViewKind,
 } from './shared/protocol';
 import { loadSyntaxPalette } from './theme';
-import { errorText, firstLine, makeDiff, MAX_DIFF_BYTES, minimalEdit, realPath, TooLarge, webviewHtml } from './util';
+import { errorText, firstLine, makeDiff, MAX_DIFF_BYTES, minimalEdit, readWorkingFile, realPath, webviewHtml } from './util';
 
 const MAX_UNVERSIONED = 2000;
 /** Larger files are shown in the diff but not edited there. */
@@ -633,7 +633,7 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
       : entry.kind === 'renamed' ? `Current version  ${entry.path}` : 'Current version';
     const msg = await makeDiff({ requestId, path: relPath, origLabel, modLabel }, () => Promise.all([
       isNew ? Buffer.alloc(0) : this.git.showHead(root, origPath, MAX_DIFF_BYTES).then((b) => b ?? Buffer.alloc(0)),
-      entry.kind === 'deleted' ? Buffer.alloc(0) : this.readWorkingFile(root, entry.path),
+      entry.kind === 'deleted' ? Buffer.alloc(0) : readWorkingFile(path.join(root, entry.path)),
     ]));
     // Like JetBrains, the working-tree side of the diff is editable, with a revert arrow at each change.
     if (msg.status === 'text' && entry.kind !== 'deleted') {
@@ -694,16 +694,6 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
     }
     client.diffText.set(relPath, content);
     this.scheduleRefresh();
-  }
-
-  private async readWorkingFile(root: string, relPath: string): Promise<Buffer> {
-    const abs = path.join(root, relPath);
-    const doc = vscode.workspace.textDocuments.find((d) => d.uri.scheme === 'file' && d.uri.fsPath === abs);
-    if (doc?.isDirty) return Buffer.from(doc.getText(), 'utf8');
-    const st = await fs.stat(abs);
-    if (st.isDirectory()) throw new Error('This is a directory (submodule?)');
-    if (st.size > MAX_DIFF_BYTES) throw new TooLarge();
-    return fs.readFile(abs);
   }
 
   /** Live-update the diffs while the shown file is being edited (unsaved changes). */
@@ -1011,7 +1001,39 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
       case 'fetch':
         await this.actions.fetch();
         break;
+      case 'compare':
+        await this.compareWithCurrent(target);
+        break;
     }
+  }
+
+  /** Compare with Current Branch: the Log shows the commits of the branch that the current one doesn't have. */
+  async compareWithCurrent(t: { ref?: string; branchKind?: string; current?: boolean }): Promise<void> {
+    const root = this.root;
+    if (!root || !t.ref || t.current || t.branchKind === 'head') return;
+    const base = (await this.git.head(root)).branch ?? 'HEAD';
+    await this.showTab('log');
+    if (this.panelClient) this.postTo(this.panelClient, { type: 'logCompare', base, head: t.ref });
+  }
+
+  /** Show Diff with Working Tree (a branch) / Compare with Local (a commit): every file that differs. */
+  async showWorkingTreeDiff(rev: string, label: string): Promise<void> {
+    const root = this.root;
+    if (!root) return;
+    const files = await this.git.workingTreeChanges(root, rev);
+    if (!files.length) {
+      void vscode.window.showInformationMessage(`No differences between ${label} and the working tree.`);
+      return;
+    }
+    await this.diffWindow.show({
+      hash: rev,
+      parent: rev,
+      parentLabel: label,
+      workingTree: true,
+      title: `${label} ↔ Working Tree`,
+      files,
+      selected: files[0].path,
+    });
   }
 
   /** Puts a message into the commit message field (Undo Commit), in the dialog draft and the panel form. */
