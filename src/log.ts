@@ -14,6 +14,15 @@ const MAX_COMBINED = 100;
 /** …and the details of up to this many. */
 const MAX_DETAILS = 50;
 
+/** A file of the selected commit(s) and the revisions its change goes between (the files menu of the Log). */
+export interface FileRevision {
+  entry: FileEntry;
+  /** Before the change; null: nothing before (a root commit). An added file isn't there yet. */
+  parent: string | null;
+  /** With the change; a deleted file isn't there any more. */
+  rev: string;
+}
+
 /** Several selected commits (newest first): details, and their changes together unless there are too many. */
 interface Selection {
   key: string;
@@ -202,6 +211,39 @@ export class GitLog {
     return this.lastSelection;
   }
 
+  /**
+   * The files at these paths among the changes of the selected commit (`key`: its hash) or commits (their
+   * hashes joined with commas, as the details have them), each with the revisions it changed between.
+   */
+  async revisionsOf(key: string, paths: string[]): Promise<{ root: string; label: string; files: FileRevision[] } | undefined> {
+    const root = this.host.root();
+    if (!root || !key || !paths.length) return undefined;
+    const wanted = new Set(paths);
+    const hashes = key.split(',');
+    if (hashes.length > 1) {
+      const s = await this.selection(root, hashes);
+      return {
+        root,
+        label: `${s.total} commits`,
+        files: s.files.filter((f) => wanted.has(f.path))
+          .map((entry) => ({ entry, parent: s.revs[entry.path]?.parent ?? null, rev: s.revs[entry.path]?.rev ?? s.commits[0].hash })),
+      };
+    }
+    const d = await this.detailsOf(root, hashes[0]);
+    return {
+      root,
+      label: d.details.hash.slice(0, 8),
+      files: d.files.filter((f) => wanted.has(f.path)).map((entry) => ({ entry, parent: d.details.parents[0] ?? null, rev: d.details.hash })),
+    };
+  }
+
+  private async detailsOf(root: string, hash: string): Promise<{ hash: string; details: CommitDetails; files: FileEntry[] }> {
+    if (this.lastDetails?.hash === hash) return this.lastDetails;
+    const git = this.host.git();
+    const details = await git.commitDetails(root, hash);
+    return { hash, details, files: await git.commitChanges(root, details.hash, details.parents[0]) };
+  }
+
   /** Files with their icons for the panel webview. */
   private withIcons(files: FileEntry[]): Pick<Extract<ToWebview, { type: 'logDetails' }>, 'files' | 'folderIcon' | 'folderOpenIcon' | 'iconCss'> {
     const toUri = (u: vscode.Uri) => this.host.panelUri(u);
@@ -240,13 +282,7 @@ export class GitLog {
   private async showDiff(hash: string, selected: string | undefined): Promise<void> {
     const root = this.host.root();
     if (!root) return;
-    let entry = this.lastDetails?.hash === hash ? this.lastDetails : undefined;
-    if (!entry) {
-      const git = this.host.git();
-      const details = await git.commitDetails(root, hash);
-      entry = { hash, details, files: await git.commitChanges(root, details.hash, details.parents[0]) };
-    }
-    const { details, files } = entry;
+    const { details, files } = await this.detailsOf(root, hash);
     if (!files.length) {
       void vscode.window.showInformationMessage('No changes in this commit.');
       return;

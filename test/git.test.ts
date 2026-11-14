@@ -498,6 +498,7 @@ async function main() {
 
     await severalCommits();
     await conflictsDialog();
+    await commitFilesMenu();
 
     // Parser edge cases.
     assert.deepEqual(parseStatus(''), []);
@@ -724,6 +725,83 @@ async function conflictsDialog(): Promise<void> {
     assert.equal(read('both.txt')?.toString(), 'feat\n', 'stage 3 of a rebase: the rebased commit');
     await git.continueOperation(repo, 'rebase');
     assert.equal(c('log', '-2', '--format=%s').trim().split('\n').join(), 'feat,main');
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+}
+
+/** The files menu of a commit in the Log: its changes as a patch, reverted or applied; Get from Revision. */
+async function commitFilesMenu(): Promise<void> {
+  const repo = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'jbcp-files-')));
+  try {
+    const c = (...args: string[]) => sh(repo, ...args);
+    c('init', '-q', '-b', 'main');
+    c('config', 'user.email', 'test@example.com');
+    c('config', 'user.name', 'Test');
+    c('config', 'commit.gpgsign', 'false');
+    c('config', 'diff.noprefix', 'true'); // a user's setting that would break plain patches
+    const read = (rel: string) => (fs.existsSync(path.join(repo, rel)) ? fs.readFileSync(path.join(repo, rel)) : null);
+    const text = (rel: string) => read(rel)?.toString() ?? null;
+    const bin = (n: number) => Buffer.from([0, 1, n, 0, 200, 255]);
+    write(repo, 'a.txt', '1\n2\n3\n');
+    write(repo, 'old.txt', 'the same text\nin a moved file\n');
+    fs.writeFileSync(path.join(repo, 'b.bin'), bin(1));
+    c('add', '-A');
+    c('commit', '-q', '-m', 'base');
+    const base = c('rev-parse', 'HEAD').trim();
+    write(repo, 'a.txt', '1\nTWO\n3\n');
+    fs.writeFileSync(path.join(repo, 'b.bin'), bin(2));
+    c('mv', 'old.txt', 'new.txt');
+    write(repo, 'n.txt', 'n\n');
+    c('add', '-A');
+    c('commit', '-q', '-m', 'change');
+    const change = c('rev-parse', 'HEAD').trim();
+    const files = await git.commitChanges(repo, change, base);
+    const items = files.map((f) => ({ path: f.path, origPath: f.origPath, parent: base, rev: change }));
+    const paths = files.flatMap((f) => (f.origPath ? [f.origPath, f.path] : [f.path]));
+    const patch = await git.revisionsPatch(repo, items);
+    assert.ok(patch.includes('rename from old.txt') && patch.includes('GIT binary patch'), 'a rename and a binary file in the patch');
+
+    // Revert Selected Changes: the working tree goes back, nothing is committed.
+    assert.equal(await git.applyPatch(repo, patch, true, paths), 'applied');
+    assert.equal(text('a.txt'), '1\n2\n3\n');
+    assert.deepEqual(read('b.bin'), bin(1));
+    assert.ok(read('old.txt') && !read('new.txt') && !read('n.txt'), 'the rename undone, the added file gone');
+    assert.equal(c('rev-parse', 'HEAD').trim(), change, 'no commit');
+    c('reset', '-q', '--hard');
+    c('clean', '-qfd');
+
+    // Cherry-Pick Selected Changes onto another branch.
+    c('checkout', '-q', '-b', 'side', base);
+    assert.equal(await git.applyPatch(repo, patch, false, paths), 'applied');
+    assert.equal(text('a.txt'), '1\nTWO\n3\n');
+    assert.deepEqual(read('b.bin'), bin(2));
+    assert.ok(!read('old.txt') && read('new.txt') && text('n.txt') === 'n\n');
+    c('reset', '-q', '--hard');
+    c('clean', '-qfd');
+    c('checkout', '-q', 'main');
+
+    // A later commit changed the same line: a three-way merge leaves a conflict to resolve.
+    write(repo, 'a.txt', '1\ndeux\n3\n');
+    c('commit', '-q', '-am', 'later');
+    const aOnly = await git.revisionsPatch(repo, [{ path: 'a.txt', parent: base, rev: change }]);
+    assert.equal(await git.applyPatch(repo, aOnly, true, ['a.txt']), 'conflicts');
+    assert.deepEqual((await git.conflictFiles(repo)).map((f) => f.path), ['a.txt']);
+    c('reset', '-q', '--hard');
+
+    // Local changes in the way: an error that says so, the file untouched.
+    write(repo, 'a.txt', '1\nlocal\n3\n');
+    await assert.rejects(git.applyPatch(repo, aOnly, true, ['a.txt']), /local changes in the way/);
+    assert.equal(text('a.txt'), '1\nlocal\n3\n');
+    assert.deepEqual(await git.conflicts(repo), []);
+
+    // Get from Revision: the files as a revision has them (gone where it hasn't), the index as it was.
+    await git.restoreFrom(repo, base, ['a.txt', 'n.txt']);
+    assert.equal(text('a.txt'), '1\n2\n3\n');
+    assert.equal(read('n.txt'), null, 'not in that revision: deleted');
+    assert.equal(c('diff', '--cached', '--name-only').trim(), '', 'nothing staged');
+    assert.deepEqual((await git.workingTreeChanges(repo, base, ['a.txt'])).map((f) => f.path), []);
+    assert.deepEqual((await git.workingTreeChanges(repo, change, ['a.txt'])).map((f) => `${f.kind}:${f.path}`), ['modified:a.txt']);
   } finally {
     fs.rmSync(repo, { recursive: true, force: true });
   }

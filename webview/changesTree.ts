@@ -36,6 +36,13 @@ export interface TreeHost {
   onDelete?(files: FileEntry[]): void;
   /** "Resolve" on the Merge Conflicts group, as in JetBrains: the Conflicts dialog (Local Changes only). */
   onResolve?(): void;
+  /**
+   * The context of a row for VS Code's context menu, instead of the one of working-tree changes (the
+   * files of a commit in the Log); the menu then always gets the files of the whole selection (`paths`).
+   */
+  rowContext?(row: Row): Record<string, unknown>;
+  /** F4 (Jump to Source) when it differs from Enter (the files of a commit: Enter shows the diff). */
+  onSource?(files: FileEntry[]): void;
 }
 
 const NO_MENU = JSON.stringify({ preventDefaultContextMenuItems: true });
@@ -85,7 +92,10 @@ export class ChangesTree {
       if (!row || !rowEl) return;
       if (!this.isSelected(row.key)) this.select(row.key);
       // VS Code reads data-vscode-context after this handler: let the menu act on the whole selection.
-      if (this.host.contextMenu !== false && this.selection.size > 1) {
+      if (this.host.rowContext) {
+        const paths = this.selectedFiles().map((f) => f.path);
+        rowEl.dataset.vscodeContext = JSON.stringify({ ...this.host.rowContext(row), paths, multi: paths.length > 1, preventDefaultContextMenuItems: true });
+      } else if (this.host.contextMenu !== false && this.selection.size > 1) {
         const paths = this.selectedFiles().map((f) => f.path);
         const ctx = JSON.parse(rowEl.dataset.vscodeContext ?? '{}');
         rowEl.dataset.vscodeContext = JSON.stringify({ ...ctx, paths, multi: paths.length > 1, selection: true });
@@ -258,8 +268,9 @@ export class ChangesTree {
       const f = r.file;
       let hint = ui.groupByDir ? '' : dirname(f.path);
       if (f.kind === 'renamed' && f.origPath) hint += `${hint ? '  ' : ''}moved from ${f.origPath}`;
-      const ctx = this.host.contextMenu === false ? NO_MENU
-        : JSON.stringify({ webviewSection: 'file', path: f.path, group: f.group, preventDefaultContextMenuItems: true });
+      const ctx = this.host.rowContext ? JSON.stringify({ ...this.host.rowContext(r), paths: [f.path], preventDefaultContextMenuItems: true })
+        : this.host.contextMenu === false ? NO_MENU
+          : JSON.stringify({ webviewSection: 'file', path: f.path, group: f.group, preventDefaultContextMenuItems: true });
       const check = checks ? `<span class="check ${this.host.isIncluded(f) ? 'on' : 'off'}" data-action="toggle"></span>` : '';
       return `<div class="row file kind-${f.kind}${sel}" data-key="${attr(r.key)}" style="--depth:${r.depth}" data-vscode-context="${attr(ctx)}" role="treeitem">`
         + `<span class="twisty"></span>${check}`
@@ -271,7 +282,9 @@ export class ChangesTree {
       ? iconHtml(r.expanded ? this.folderOpenIcon ?? this.folderIcon : this.folderIcon, r.expanded ? 'folder-opened' : 'folder')
       : '';
     const name = asRoot ? '' : `<span class="name">${esc(r.label)}</span>`;
-    const ctx = this.host.contextMenu === false ? NO_MENU : JSON.stringify({
+    const ctx = this.host.rowContext
+      ? JSON.stringify({ ...this.host.rowContext(r), paths: r.files.map((x) => x.path), multi: r.files.length > 1, preventDefaultContextMenuItems: true })
+      : this.host.contextMenu === false ? NO_MENU : JSON.stringify({
       webviewSection: 'node',
       nodeKind: r.kind,
       group: r.group,
@@ -365,6 +378,9 @@ export class ChangesTree {
       }
     } else if (e.key === ' ' && this.host.checkboxes()) {
       if (row) this.toggleInclusion(row, true);
+    } else if (e.key === 'F4' && this.host.onSource) {
+      const files = this.selectedFiles();
+      if (files.length) this.host.onSource(files);
     } else if (e.key === 'Enter' || e.key === 'F4') this.openSelected();
     else handled = false;
     if (handled) e.preventDefault();

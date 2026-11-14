@@ -495,6 +495,44 @@ try {
   check('log: double-click on a changed file opens it in the diff window', r.diffs.at(-1)?.path === 'packaging/apply_plan.py', r.diffs.at(-1));
   check('log: ⌘C copies the selected hash', r.copied.startsWith('f2') && r.copied.length === 40, r.copied);
 
+  // The files menu of a commit: rows carry the commit and the selected files (not the Local Changes
+  // menu); F4 is Jump to Source; History up to Here filters the log by revision and path.
+  r = await evaluate(`(async () => {
+    const sel = sent('logSelect').at(-1).hash;
+    const rows = () => [...document.querySelectorAll('#lgFiles .row.file')];
+    const ctxOf = (el) => JSON.parse(el.dataset.vscodeContext);
+    const one = rows().find((f) => f.textContent.includes('apply_plan.py'));
+    one.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    one.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }));
+    const single = ctxOf(one);
+    const other = rows().find((f) => f !== one);
+    other.dispatchEvent(new MouseEvent('click', { bubbles: true, metaKey: true }));
+    other.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }));
+    const several = ctxOf(other);
+    const tree = document.getElementById('lgFiles');
+    tree.focus();
+    key(tree, { key: 'F4' });
+    const f4 = sent('commitFiles').at(-1);
+    const loads = sent('logLoad').length;
+    reply({ type: 'logHistory', rev: 'f2000000abcd', path: 'packaging/apply_plan.py' });
+    await wait(80);
+    const after = {
+      branch: document.getElementById('lgf-branch').textContent, paths: document.getElementById('lgf-paths').textContent,
+      load: sent('logLoad').at(-1), reloaded: sent('logLoad').length > loads, focused: document.activeElement === document.getElementById('lgList'),
+    };
+    document.querySelector('#lgf-branch [data-clear]')?.click();
+    document.querySelector('#lgf-paths [data-clear]')?.click();
+    await wait(80);
+    return { sel, single, several, f4, after };
+  })()`);
+  check('log files menu: a file row belongs to the commit and has that file', r.single.webviewSection === 'logFile' && r.single.key === r.sel
+    && JSON.stringify(r.single.paths) === '["packaging/apply_plan.py"]' && r.single.multi === false && typeof r.single.deleted === 'boolean', r.single);
+  check('log files menu: with several files selected the menu gets all of them', r.several.webviewSection === 'logFile' && r.several.multi === true
+    && r.several.paths.length === 2 && r.several.paths.includes('packaging/apply_plan.py'), r.several);
+  check('log files menu: F4 is Jump to Source for the selected files', r.f4?.action === 'open' && r.f4.key === r.sel && r.f4.paths.length === 2, r.f4);
+  check('log files menu: History up to Here shows the log of the file from that revision', r.after.reloaded && r.after.load.filter.branch === 'f2000000abcd'
+    && JSON.stringify(r.after.load.filter.paths) === '["packaging/apply_plan.py"]' && r.after.branch.includes('f2000000abcd') && r.after.focused, r.after);
+
   r = await evaluate(`(async () => {
     const input = document.getElementById('lgText');
     input.value = 'камер';

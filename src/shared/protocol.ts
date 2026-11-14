@@ -356,6 +356,8 @@ export type ToWebview =
   // Interactive Rebase dialog: commits newest first (like the Log), `from` selected at first; `steps`
   // (oldest first) is the plan to start from instead of picking everything, e.g. after autosquash.
   | { type: 'rebaseInit'; commits: RebaseCommit[]; from: string; steps?: RebaseStep[] }
+  /** History up to Here (files of a commit): the Log of this file from this revision back. */
+  | { type: 'logHistory'; rev: string; path: string }
   // Conflicts dialog: what stopped ("Merging feature into main"), the column titles ("Yours (main)"),
   // the files left in conflict; `select` asks to select these files.
   | { type: 'conflictsInit'; description: string; yours: string; theirs: string; files: ConflictRow[]; iconCss: string; select?: string[] };
@@ -433,6 +435,8 @@ export type FromWebview =
   | { type: 'messageOk'; message: string }
   // Interactive Rebase dialog: the todo, oldest commit first.
   | { type: 'rebaseStart'; steps: RebaseStep[] }
+  /** F4 on the files of a commit in the Log: Jump to Source (`key`: the commit, or commits joined with commas). */
+  | { type: 'commitFiles'; action: 'open'; key: string; paths: string[] }
   /** "Resolve" of the Merge Conflicts group and the bar in Local Changes: the Conflicts dialog. */
   | { type: 'resolveConflicts'; paths?: string[] }
   // Conflicts dialog

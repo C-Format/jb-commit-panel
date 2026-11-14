@@ -322,6 +322,42 @@ exports.run = async () => {
     check('Accept Yours of the last file closes the dialog; the merge waits for its commit', text('cf2.txt') === 'ours 2\n' && unresolved() === ''
       && !dialogTab('Conflicts') && fs.existsSync(path.join(ws, '.git', 'MERGE_HEAD')), [text('cf2.txt'), unresolved(), labels()]);
     git('commit', '-q', '--no-edit');
+
+    // The files menu of a commit in the Log: Compare with Local, Open Repository Version, Revert and
+    // Cherry-Pick Selected Changes (into the working tree, nothing committed), Copy Path.
+    edit('m1.txt', 'one\n');
+    git('add', 'm1.txt');
+    git('commit', '-q', '-m', 'm base');
+    edit('m1.txt', 'two\n');
+    git('commit', '-q', '-am', 'm change');
+    const mChange = git('rev-parse', 'HEAD').trim();
+    const mCtx = { key: mChange, paths: ['m1.txt'] };
+    edit('m1.txt', 'local\n');
+    await vscode.commands.executeCommand('jbCommitPanel.logFile.compareLocal', mCtx);
+    await sleep(2000);
+    tabs = diffWindow(`m1.txt: ${mChange.slice(0, 8)} ↔ Working Tree`);
+    check('Compare with Local of a file of a commit opens the diff window against the working tree', tabs.length === 1 && (!modal || tabs[0] !== 1), labels());
+    if (modal) await vscode.commands.executeCommand('workbench.action.closeModalEditor');
+    edit('m1.txt', 'two\n');
+    await vscode.commands.executeCommand('jbCommitPanel.logFile.openRevision', mCtx);
+    await sleep(1000);
+    const revDoc = vscode.window.activeTextEditor?.document;
+    check('Open Repository Version opens the file as the commit has it', revDoc?.uri.scheme === 'jbcp-rev' && revDoc.getText() === 'two\n'
+      && revDoc.uri.path.endsWith(`m1 (${mChange.slice(0, 8)}).txt`), [revDoc?.uri.toString(), revDoc?.getText()]);
+    await vscode.commands.executeCommand('workbench.action.closeActiveEditor');
+    await vscode.commands.executeCommand('jbCommitPanel.logFile.revert', mCtx);
+    check('Revert Selected Changes undoes the change in the working tree, nothing is committed',
+      text('m1.txt') === 'one\n' && git('rev-parse', 'HEAD').trim() === mChange, text('m1.txt'));
+    git('checkout', '--', 'm1.txt');
+    git('checkout', '-q', '-b', 'm-side', 'HEAD~1');
+    await vscode.commands.executeCommand('jbCommitPanel.logFile.cherryPick', mCtx);
+    check('Cherry-Pick Selected Changes makes the change on another branch, nothing is committed',
+      text('m1.txt') === 'two\n' && git('rev-parse', 'HEAD').trim() !== mChange, text('m1.txt'));
+    git('checkout', '--', 'm1.txt');
+    git('checkout', '-q', '-');
+    await vscode.commands.executeCommand('jbCommitPanel.logFile.copyPath', { key: mChange, paths: ['m1.txt', 'cf1.txt'] });
+    const copied = await vscode.env.clipboard.readText();
+    check('Copy Path copies the paths of the selected files', copied === 'm1.txt\ncf1.txt', copied);
   } catch (e) {
     check('no exceptions', false, String(e?.stack ?? e));
   } finally {

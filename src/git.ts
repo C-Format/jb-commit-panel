@@ -21,7 +21,8 @@ export interface GitResult {
 }
 
 export interface RunOptions {
-  input?: string;
+  /** Standard input; a Buffer for bytes that aren't UTF-8 text (patches). */
+  input?: string | Buffer;
   /** Kill the process and fail once stdout grows beyond this many bytes. */
   maxBytes?: number;
   /** Extra environment variables. */
@@ -253,9 +254,65 @@ export class Git {
     return parseNameStatus(await this.text(root, args));
   }
 
-  /** Tracked files that differ between a revision and the working tree (Show Diff with Working Tree). */
-  async workingTreeChanges(root: string, rev: string): Promise<FileEntry[]> {
-    return parseNameStatus(await this.text(root, ['diff', '--no-color', '--no-ext-diff', '-z', '--name-status', '-M', rev, '--']));
+  /**
+   * Tracked files that differ between a revision and the working tree (Show Diff with Working Tree),
+   * only these paths when given (Compare with Local of files of a commit).
+   */
+  async workingTreeChanges(root: string, rev: string, paths: string[] = []): Promise<FileEntry[]> {
+    return parseNameStatus(await this.text(root, [
+      '--literal-pathspecs', 'diff', '--no-color', '--no-ext-diff', '-z', '--name-status', '-M', rev, '--', ...paths,
+    ]));
+  }
+
+  /**
+   * The changes of files between revisions as one patch, binary ones included, to apply to the working
+   * tree or to save (the files of a commit in the Log). A null `parent` is the empty tree (a root commit).
+   * The prefixes are set explicitly: a user's diff.noPrefix would make the patch unappliable.
+   */
+  async revisionsPatch(root: string, items: Array<{ path: string; origPath?: string; parent: string | null; rev: string }>): Promise<Buffer> {
+    let emptyTree: string | undefined;
+    const parts: Buffer[] = [];
+    for (const it of items) {
+      const from = it.parent ?? (emptyTree ??= (await this.text(root, ['hash-object', '-t', 'tree', '--stdin'])).trim());
+      const paths = it.origPath && it.origPath !== it.path ? [it.origPath, it.path] : [it.path];
+      parts.push((await this.run(root, [
+        '--literal-pathspecs', 'diff', '--no-color', '--no-ext-diff', '--binary', '--full-index', '-M',
+        '--src-prefix=a/', '--dst-prefix=b/', from, it.rev, '--', ...paths,
+      ])).stdout);
+    }
+    return Buffer.concat(parts);
+  }
+
+  /**
+   * Applies a patch to the working tree, reversed to undo it (Revert / Cherry-Pick Selected Changes).
+   * When it doesn't apply as it is, a three-way merge leaves the conflicts to resolve; git can only do
+   * that for files without unstaged changes, so local changes in the way are an error instead.
+   */
+  async applyPatch(root: string, patch: Buffer, reverse: boolean, paths: string[]): Promise<'applied' | 'conflicts'> {
+    const args = ['apply', ...(reverse ? ['-R'] : []), '--whitespace=nowarn'];
+    try {
+      await this.run(root, [...args, '-'], { input: patch });
+      return 'applied';
+    } catch (e) {
+      const unstaged = (await this.text(root, ['--literal-pathspecs', 'diff', '--name-only', '-z', '--', ...paths]).catch(() => ''))
+        .split('\0').filter(Boolean);
+      if (unstaged.length) {
+        const which = unstaged.length === 1 ? unstaged[0] : `${unstaged.length} files`;
+        throw new GitError(`The changes don't apply: ${which} ${unstaged.length === 1 ? 'has' : 'have'} local changes in the way. `
+          + 'Commit, stash or roll them back first.', e instanceof GitError ? e.stderr : '', 1);
+      }
+      try {
+        await this.run(root, [...args, '--3way', '-'], { input: patch });
+      } catch (e3) {
+        if (!(await this.conflicts(root)).length) throw e3;
+      }
+      return (await this.conflicts(root)).length ? 'conflicts' : 'applied';
+    }
+  }
+
+  /** Get from Revision: working-tree files as `rev` has them (gone where it doesn't); the index stays. */
+  async restoreFrom(root: string, rev: string, paths: string[]): Promise<void> {
+    await this.run(root, ['--literal-pathspecs', 'restore', `--source=${rev}`, '--worktree', '--', ...paths]);
   }
 
   /** Branches (local and remote) that contain a commit. */

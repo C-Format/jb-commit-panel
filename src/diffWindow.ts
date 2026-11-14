@@ -36,7 +36,10 @@ export interface CommitDiff {
   /** Show Diff with Working Tree / Compare with Local: `parent` (named `parentLabel`) against the files on disk. */
   workingTree?: boolean;
   parentLabel?: string;
-  /** Changes of several commits together: each file from its own `parent` to its own `rev`. */
+  /**
+   * Changes of several commits together: each file from its own `parent` to its own `rev`; with
+   * `workingTree`, each file from its own `rev` to the working tree.
+   */
   revs?: Record<string, CombinedRevs>;
 }
 
@@ -183,8 +186,12 @@ export class DiffWindow implements vscode.Disposable {
     const root = this.host.root();
     const entry = c?.files.find((f) => f.path === relPath);
     if (!c || !root || !entry) return undefined;
-    if (c.workingTree && c.parent) return workingTreeDiff(this.host.git(), root, entry, c.parent, c.parentLabel ?? c.parent.slice(0, 8), requestId);
     const revs = c.revs?.[entry.path];
+    if (c.workingTree) {
+      // Compare with Local of files of several commits: each file from its own revision.
+      const rev = revs?.rev ?? c.parent;
+      if (rev) return workingTreeDiff(this.host.git(), root, entry, rev, revs ? rev.slice(0, 8) : c.parentLabel ?? rev.slice(0, 8), requestId);
+    }
     if (revs) return revisionDiff(this.host.git(), root, entry, revs.parent, revs.rev, requestId);
     return revisionDiff(this.host.git(), root, entry, c.parent, c.hash, requestId, c.untrackedRev);
   }

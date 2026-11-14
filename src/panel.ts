@@ -10,6 +10,7 @@ import { DiffWindow } from './diffWindow';
 import { IconResolver } from './icons';
 import { GitLog } from './log';
 import { LogActions } from './logActions';
+import { LogFiles } from './logFiles';
 import { StashController } from './stash';
 import { modalEditorsEnabled, ModalSize, openModalEditor } from './modal';
 import { PushDialog } from './push';
@@ -155,6 +156,8 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
   readonly diffWindow: DiffWindow;
   /** Branch and commit actions of the Log. */
   readonly actions: LogActions;
+  /** The context menu of the files of a commit in the Log. */
+  readonly logFiles: LogFiles;
   /** Stash tab of the panel. */
   readonly stash: StashController;
   /** Push Commits dialog (⇧⌘K). */
@@ -219,9 +222,21 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
       refresh: () => this.refresh(),
       setDraftMessage: (message) => this.setDraftMessage(message),
       showLocalChanges: () => this.showTab('changes'),
-      resolveConflicts: () => this.conflicts.show(),
+      resolveConflicts: () => this.conflicts.showAfterOperation(),
       editMessage: (hint, message, title = 'Edit Commit Message') => this.messageDialog.ask(title, { hint, message }),
       chooseRebase: (title, range, from, plan) => this.rebaseDialog.ask(title, { commits: RebaseDialog.commits(range), from, steps: plan }),
+    });
+    this.logFiles = new LogFiles({
+      git: () => this.git,
+      root: () => this.root,
+      log: this.log,
+      showDiff: (diff) => this.diffWindow.show(diff),
+      openFile: (relPath) => this.openFile(relPath),
+      refresh: () => this.refresh(),
+      resolveConflicts: () => this.conflicts.showAfterOperation(),
+      post: (m) => {
+        if (this.panelClient) this.postTo(this.panelClient, m);
+      },
     });
     this.stash = new StashController({
       git: () => this.git,
@@ -235,7 +250,7 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
       refresh: () => this.refresh(),
       showDiff: (diff) => this.diffWindow.show(diff),
       showLocalChanges: () => this.showTab('changes'),
-      resolveConflicts: () => this.conflicts.show(),
+      resolveConflicts: () => this.conflicts.showAfterOperation(),
     });
     this.pushDialog = new PushDialog({
       git: () => this.git,
@@ -249,7 +264,7 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
       openFile: (relPath) => this.openFile(relPath),
       refresh: () => this.refresh(),
       showLocalChanges: () => this.showTab('changes'),
-      resolveConflicts: () => this.conflicts.show(),
+      resolveConflicts: () => this.conflicts.showAfterOperation(),
       closeOtherModals: () => {
         if (this.dialog?.modal) this.dialog.panel.dispose();
         this.diffWindow.closeModal();
@@ -403,6 +418,9 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
           break;
         case 'resolveConflicts':
           await this.conflicts.show(m.paths);
+          break;
+        case 'commitFiles':
+          if (client.kind === 'panel') await this.logFiles.jumpToSource({ key: m.key, paths: m.paths });
           break;
         case 'requestDiff':
           client.lastDiff = { path: m.path, requestId: m.requestId };

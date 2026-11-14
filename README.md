@@ -61,6 +61,8 @@ Prefer the commit form inside the panel? Turn on **Use non-modal commit interfac
 
 **With several commits selected**: Copy Revision Numbers, Create Patch… (one file, oldest commit first), Show Diff, Compare Versions (two commits: the diff from the lower one to the upper one, even on different branches), Cherry-Pick (oldest first), Revert Commits (newest first), Drop Commits… and Squash Commits…. Squash Commits… asks for the message and makes one commit at the place of the oldest selected one; the commits between them stay, after it. A cherry-pick or revert that stops on a conflict goes on with the rest of the commits after Continue.
 
+**Files of a commit** (right-click a file in the changes of the selected commit, or of several selected commits together): Show Diff, Compare with Local, Compare Before with Local, Jump to Source (F4), Open Repository Version, Revert Selected Changes and Cherry-Pick Selected Changes (they change your working tree and commit nothing; what doesn't apply cleanly opens the Conflicts dialog), Create Patch…, Get from Revision (asks first), History up to Here, Copy Path, Copy Absolute Path.
+
 **Interactively Rebase from Here…** opens a dialog with the commits from the selected one up to the latest, newest first like the log. Mark each one Pick, Reword, Squash, Fixup or Drop (P, R, S, F, D), and move them with ⌥↑ and ⌥↓. Squash and fixup go into the kept commit below them; with several commits selected, into the oldest of them. The message of a reworded or squashed commit is edited below the list. Start Rebasing runs it. With git's `rebase.autoSquash` turned on, "fixup! …" and "squash! …" commits start out under the commits they are for.
 
 **Fixup…** and **Squash Into…** put your local changes into an older commit. The Commit Changes dialog opens with the message "fixup! <subject>" (or "squash! <subject>"). **Commit and Rebase…** (⌘Enter) commits it and opens Interactive Rebase with it already under that commit, so Start Rebasing folds the changes in; **Commit** in the Commit ∨ menu makes the commit and leaves it for later. A squash adds its message to the commit's message (without the "squash!" line); a fixup keeps the commit's message.
@@ -106,6 +108,7 @@ On Windows and Linux use Ctrl instead of ⌘ and Alt instead of ⌥.
 | Log | Enter, ⌘D, double-click | The commit's diff window |
 | Log | ⌘C | Copy the commit hash (several: separated by spaces) |
 | Log | F2 | Edit Commit Message… |
+| Files of a commit | F4 | Jump to Source |
 | Branches | Enter, double-click | Show only this branch |
 | Branches | Delete | Delete the branch |
 | Diff window | Esc | Close |

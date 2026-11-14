@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.17.0
+
+- Log: a context menu for the files of a commit (and of several selected commits together): Show Diff, Compare with Local, Compare Before with Local, Jump to Source (F4), Open Repository Version, Revert Selected Changes, Cherry-Pick Selected Changes, Create Patch…, Get from Revision, History up to Here, Copy Path, Copy Absolute Path.
+- Conflicts: the dialog that opens by itself after a merge or rebase no longer misses the first clicks now and then (with VS Code's frosted-glass modal background).
+
 ## 0.16.0
 
 - **Conflicts** dialog, as in JetBrains IDEs: it opens by itself when a merge, rebase, cherry-pick, revert or stash stops on conflicts. Each file shows what Yours and Theirs did to it; **Accept Yours** / **Accept Theirs** take one side (several files at once), **Merge…** opens VS Code's three-way merge editor and comes back when it closes. When nothing is left in conflict it offers to Continue the rebase (cherry-pick, revert) or to Commit… the merge.

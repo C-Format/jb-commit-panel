@@ -1,0 +1,11 @@
+{
+  "name": "jbcp-clicks-holder",
+  "displayName": "JB Commit Panel: real-click holder",
+  "description": "Test helper of test/clicks: keeps the isolated VS Code ready for a scenario (not shipped).",
+  "publisher": "test",
+  "version": "0.0.1",
+  "private": true,
+  "engines": { "vscode": "^1.90.0" },
+  "activationEvents": ["onStartupFinished"],
+  "main": "./extension.js"
+}

@@ -167,6 +167,18 @@ export class LogView {
       onOpen: (f) => this.showDiff(f.path),
       onRollback: () => {},
       onAddToVcs: () => {},
+      // The files menu (Compare with Local, Revert Selected Changes, …) works on the commit(s) shown.
+      rowContext: (row) => ({
+        webviewSection: 'logFile',
+        key: this.details?.hash,
+        deleted: row.kind === 'file' && row.file.kind === 'deleted',
+        added: row.kind === 'file' && row.file.kind === 'added',
+        noParent: !!this.details?.details && this.details.details.parents.length === 0,
+      }),
+      onSource: (files) => {
+        const key = this.details?.hash;
+        if (key) post({ type: 'commitFiles', action: 'open', key, paths: files.map((f) => f.path) });
+      },
     });
 
     this.bindToolbar();
@@ -248,6 +260,18 @@ export class LogView {
         this.persist();
         this.syncFilterUi();
         this.reload(true);
+        return true;
+      }
+      case 'logHistory': {
+        // History up to Here: this file from this revision back, through the Branch and Paths filters.
+        const f = this.ui.filter;
+        f.compare = undefined;
+        f.branch = m.rev;
+        f.paths = [m.path];
+        this.persist();
+        this.syncFilterUi();
+        this.reload(true);
+        this.list.focus();
         return true;
       }
       case 'logCompare':

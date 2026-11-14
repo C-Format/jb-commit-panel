@@ -36,6 +36,15 @@ interface Loaded {
 
 type Side = 'yours' | 'theirs';
 
+/**
+ * How long the dialog waits after an operation before it opens by itself. With VS Code's frosted-glass
+ * modal background (workbench.modernUIFrostedGlass, on by default in 1.146) a modal webview opened while
+ * VS Code is still redrawing after a merge or rebase often ignored the mouse: Chromium gave the clicks to
+ * the iframe element around it. test/clicks/conflicts.mjs: about half of the first clicks lost without
+ * the wait (and with the glass off none), none in 12 runs with it.
+ */
+const SETTLE_MS = 800;
+
 const NAMES: Record<OperationState['kind'], string> = { rebase: 'Rebase', merge: 'Merge', 'cherry-pick': 'Cherry-Pick', revert: 'Revert' };
 
 export class ConflictsDialog implements vscode.Disposable {
@@ -93,6 +102,12 @@ export class ConflictsDialog implements vscode.Disposable {
       this.state = loaded;
       this.send();
     }
+  }
+
+  /** After an operation stopped on conflicts: the dialog opens by itself, as in JetBrains, once VS Code settled. */
+  async showAfterOperation(): Promise<boolean> {
+    await new Promise((resolve) => setTimeout(resolve, SETTLE_MS));
+    return this.show();
   }
 
   /** Accept Yours / Theirs in the open dialog, as its buttons do (used by the smoke test). */

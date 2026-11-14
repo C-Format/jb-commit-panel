@@ -3,6 +3,7 @@ import { ConflictsDialog } from './conflicts';
 import { DiffWindow } from './diffWindow';
 import { MessageDialog, RebaseDialog } from './historyDialogs';
 import { commitsOf, type BranchTarget, type CommitTarget } from './logActions';
+import { type LogFileContext, REVISION_SCHEME } from './logFiles';
 import { HEAD_SCHEME, LocalChangesView, type RowContext } from './panel';
 import { PushDialog } from './push';
 import type { PushTags, RebaseStep, StashAction } from './shared/protocol';
@@ -24,6 +25,7 @@ export function activate(ctx: vscode.ExtensionContext): void {
       webviewOptions: { retainContextWhenHidden: true },
     }),
     vscode.workspace.registerTextDocumentContentProvider(HEAD_SCHEME, view.headContentProvider),
+    vscode.workspace.registerTextDocumentContentProvider(REVISION_SCHEME, view.logFiles.revisionProvider),
     vscode.window.registerCustomEditorProvider(LocalChangesView.dialogViewType, view.dialogEditorProvider, {
       webviewOptions: { retainContextWhenHidden: true },
       supportsMultipleEditorsPerDocument: false,
@@ -95,6 +97,20 @@ export function activate(ctx: vscode.ExtensionContext): void {
     cmd('jbCommitPanel.log.newTag', (c: CommitTarget) => view.actions.newTag(c)),
     cmd('jbCommitPanel.log.goParent', (c: CommitTarget) => c?.hash && view.navigateLog(c.hash, 'parent')),
     cmd('jbCommitPanel.log.goChild', (c: CommitTarget) => c?.hash && view.navigateLog(c.hash, 'child')),
+
+    // Context menu of the files of a commit (or of several commits together) in the Log's details.
+    cmd('jbCommitPanel.logFile.showDiff', (c: LogFileContext) => view.logFiles.showDiff(c)),
+    cmd('jbCommitPanel.logFile.compareLocal', (c: LogFileContext) => view.logFiles.compareWithLocal(c, false)),
+    cmd('jbCommitPanel.logFile.compareBeforeLocal', (c: LogFileContext) => view.logFiles.compareWithLocal(c, true)),
+    cmd('jbCommitPanel.logFile.open', (c: LogFileContext) => view.logFiles.jumpToSource(c)),
+    cmd('jbCommitPanel.logFile.openRevision', (c: LogFileContext) => view.logFiles.openRevision(c)),
+    cmd('jbCommitPanel.logFile.revert', (c: LogFileContext) => view.logFiles.apply(c, true)),
+    cmd('jbCommitPanel.logFile.cherryPick', (c: LogFileContext) => view.logFiles.apply(c, false)),
+    cmd('jbCommitPanel.logFile.createPatch', (c: LogFileContext) => view.logFiles.createPatch(c)),
+    cmd('jbCommitPanel.logFile.getRevision', (c: LogFileContext) => view.logFiles.getFromRevision(c)),
+    cmd('jbCommitPanel.logFile.history', (c: LogFileContext) => view.logFiles.historyUpToHere(c)),
+    cmd('jbCommitPanel.logFile.copyPath', (c: LogFileContext) => view.logFiles.copyPaths(c, false)),
+    cmd('jbCommitPanel.logFile.copyAbsolutePath', (c: LogFileContext) => view.logFiles.copyPaths(c, true)),
 
     // Context menu of a branch in the Log's Branches pane.
     cmd('jbCommitPanel.branch.checkout', (b: BranchTarget) => view.actions.checkout(b)),
