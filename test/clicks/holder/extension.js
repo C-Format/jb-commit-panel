@@ -3,7 +3,8 @@
 // --extensionTestsPath: in an extension test run VS Code refuses to show modal dialogs ("refused to show
 // dialog in tests"), and the scenarios click those too. The driver can ask for a VS Code command through
 // cmd.json ({ command, args }), the result (or error) goes to cmd.out.json; { config } asks for a setting
-// (inspect()). VS Code stays open until the driver writes "done" (or kills it).
+// (inspect()), { open } opens a file of the workspace in the editor. VS Code stays open until the driver
+// writes "done" (or kills it).
 const vscode = require('vscode');
 const fs = require('fs');
 const path = require('path');
@@ -27,12 +28,13 @@ async function run() {
   while (Date.now() < until && !fs.existsSync(path.join(dir, 'done'))) {
     const request = path.join(dir, 'cmd.json');
     if (fs.existsSync(request)) {
-      const { command, args = [], config, status } = JSON.parse(fs.readFileSync(request, 'utf8'));
+      const { command, args = [], config, status, open } = JSON.parse(fs.readFileSync(request, 'utf8'));
       fs.unlinkSync(request);
       let result;
       try {
         if (status) vscode.window.setStatusBarMessage(status, 1500);
-        result = { value: status ? null : config ? vscode.workspace.getConfiguration().inspect(config) ?? null : await vscode.commands.executeCommand(command, ...args) ?? null };
+        if (open) await vscode.window.showTextDocument(vscode.Uri.file(path.join(ws, open)), { preview: false });
+        result = { value: status || open ? null : config ? vscode.workspace.getConfiguration().inspect(config) ?? null : await vscode.commands.executeCommand(command, ...args) ?? null };
       } catch (e) {
         result = { error: String(e && e.message || e) };
       }

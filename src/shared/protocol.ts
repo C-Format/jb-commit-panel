@@ -65,7 +65,7 @@ export interface DiffMessage {
   /** Hash of both sides, lets the webview skip re-rendering an unchanged diff. */
   version: string;
   /** Which diff pane of the panel asked: Local Changes (default) or the Stash tab. */
-  pane?: 'stash';
+  pane?: 'stash' | 'history';
   /**
    * The right side is the working-tree file and can be edited, with a revert arrow at each change
    * (Local Changes and the commit dialog; not for binary, too large or non-UTF-8 files).
@@ -325,7 +325,8 @@ export type ToWebview =
   | { type: 'logContains'; hash: string; branches: string[] }
   | { type: 'logPicked'; kind: LogPickKind; filter: Partial<LogFilter> }
   /** Go to Parent / Child Commit (context menu of a commit). */
-  | { type: 'logNavigate'; hash: string; to: 'parent' | 'child' }
+  /** Go to Parent / Child Commit, or to this commit itself (Show All Affected Files of a file's history). */
+  | { type: 'logNavigate'; hash: string; to: 'parent' | 'child' | 'self' }
   /** Compare with Current Branch: show the commits of `head` that `base` doesn't have. */
   | { type: 'logCompare'; base: string; head: string }
   /** Switch the panel to a tab (e.g. Local Changes after a merge stopped on conflicts). */
@@ -356,11 +357,30 @@ export type ToWebview =
   // Interactive Rebase dialog: commits newest first (like the Log), `from` selected at first; `steps`
   // (oldest first) is the plan to start from instead of picking everything, e.g. after autosquash.
   | { type: 'rebaseInit'; commits: RebaseCommit[]; from: string; steps?: RebaseStep[] }
-  /** History up to Here (files of a commit): the Log of this file from this revision back. */
-  | { type: 'logHistory'; rev: string; path: string }
+  // History tab: `fileHistoryShow` opens it for a file (Show History, History up to Here, … for Selection),
+  // `fileHistory` is the commits for it, `fileHistoryDetails` the message of the selected one.
+  | { type: 'fileHistoryShow'; target: HistoryTarget }
+  | { type: 'fileHistory'; target: HistoryTarget; commits: HistoryCommit[]; more: boolean; error?: string }
+  | { type: 'fileHistoryDetails'; hash: string; details: CommitDetails; branches?: string[] }
   // Conflicts dialog: what stopped ("Merging feature into main"), the column titles ("Yours (main)"),
   // the files left in conflict; `select` asks to select these files.
   | { type: 'conflictsInit'; description: string; yours: string; theirs: string; files: ConflictRow[]; iconCss: string; select?: string[] };
+
+/** What the History tab shows: a file's history (from `rev` back: History up to Here), or of its `lines`. */
+export interface HistoryTarget {
+  /** Repo-relative path, as the file is called now (or at `rev`). */
+  path: string;
+  rev?: string;
+  /** Show History for Selection: first and last line, from 1. */
+  lines?: [number, number];
+}
+
+/** A commit of a file's history, with the file as that commit changed it (its path then). */
+export interface HistoryCommit extends LogCommit {
+  file?: FileEntry;
+}
+
+export type HistoryAction = 'showDiff' | 'compareLocal' | 'openRevision' | 'getRevision' | 'affected' | 'copy';
 
 /** What one side of a conflict did to the file. */
 export type ConflictSide = 'modified' | 'added' | 'deleted';
@@ -435,6 +455,12 @@ export type FromWebview =
   | { type: 'messageOk'; message: string }
   // Interactive Rebase dialog: the todo, oldest commit first.
   | { type: 'rebaseStart'; steps: RebaseStep[] }
+  // History tab
+  | { type: 'fileHistoryLoad'; target: HistoryTarget }
+  | { type: 'fileHistorySelect'; hash: string }
+  | { type: 'fileHistoryDiff'; hash: string; path: string; requestId: number }
+  /** Its toolbar and keys; `path` is the file as that commit has it. */
+  | { type: 'fileHistoryAction'; action: HistoryAction; hash: string; path: string }
   /** F4 on the files of a commit in the Log: Jump to Source (`key`: the commit, or commits joined with commas). */
   | { type: 'commitFiles'; action: 'open'; key: string; paths: string[] }
   /** "Resolve" of the Merge Conflicts group and the bar in Local Changes: the Conflicts dialog. */

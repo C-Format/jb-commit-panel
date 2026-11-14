@@ -4,7 +4,7 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { AUTOSQUASH_PREFIX } from './shared/messages';
 import type {
-  CommitDetails, FileEntry, FileKind, GroupId, LogCommit, OperationKind, OperationState, RebaseAction, RebaseStep, RefsInfo, StashEntry,
+  CommitDetails, FileEntry, FileKind, GroupId, HistoryCommit, LogCommit, OperationKind, OperationState, RebaseAction, RebaseStep, RefsInfo, StashEntry,
 } from './shared/protocol';
 
 export type { OperationKind, OperationState, RebaseAction, RebaseStep } from './shared/protocol';
@@ -313,6 +313,36 @@ export class Git {
   /** Get from Revision: working-tree files as `rev` has them (gone where it doesn't); the index stays. */
   async restoreFrom(root: string, rev: string, paths: string[]): Promise<void> {
     await this.run(root, ['--literal-pathspecs', 'restore', `--source=${rev}`, '--worktree', '--', ...paths]);
+  }
+
+  /**
+   * A file's history (Show History): the commits that changed it, newest first, following renames
+   * (`--follow`), from `rev` back when given; each with the file as that commit changed it.
+   */
+  async fileHistory(root: string, relPath: string, opts: { rev?: string; max?: number } = {}): Promise<{ commits: HistoryCommit[]; more: boolean }> {
+    const max = opts.max ?? 1000;
+    const commits = parseFileHistory(await this.text(root, [
+      '--literal-pathspecs', 'log', '--follow', '-M', '--name-status', '-z', '--no-color', `--format=${LOG_FORMAT}`,
+      `--max-count=${max + 1}`, ...(opts.rev ? [opts.rev] : []), '--', relPath,
+    ]));
+    const more = commits.length > max;
+    if (more) commits.length = max;
+    return { commits, more };
+  }
+
+  /**
+   * The history of lines of a file (Show History for Selection): `git log -L`, which follows them through
+   * renames; each commit with the file as it changed it, from the headers of its patch.
+   */
+  async lineHistory(root: string, relPath: string, lines: [number, number], opts: { rev?: string; max?: number } = {}): Promise<{ commits: HistoryCommit[]; more: boolean }> {
+    const max = opts.max ?? 1000;
+    const commits = parseLineHistory(await this.text(root, [
+      'log', `-L${lines[0]},${lines[1]}:${relPath}`, '--no-color', '--no-ext-diff', '--src-prefix=a/', '--dst-prefix=b/',
+      `--format=${LOG_FORMAT}%x00`, `--max-count=${max + 1}`, ...(opts.rev ? [opts.rev] : []),
+    ], { maxBytes: 64 * 1024 * 1024 }));
+    const more = commits.length > max;
+    if (more) commits.length = max;
+    return { commits, more };
   }
 
   /** Branches (local and remote) that contain a commit. */
@@ -1055,6 +1085,77 @@ export function parseLog(out: string): LogCommit[] {
 }
 
 /** `git diff-tree -z --name-status` → entries (all in the Changes group). */
+/** `git log --name-status -z` of one file (fileHistory): each record is the commit, then the file's status. */
+export function parseFileHistory(out: string): HistoryCommit[] {
+  const commits: HistoryCommit[] = [];
+  for (const rec of out.split('\x1e')) {
+    const nul = rec.indexOf('\0');
+    if (nul < 0) continue;
+    const [commit] = parseLog(`\x1e${rec.slice(0, nul)}`);
+    if (!commit) continue;
+    const [file] = parseNameStatus(rec.slice(nul + 1).replace(/^\n/, ''));
+    commits.push(file ? { ...commit, file } : commit);
+  }
+  return commits;
+}
+
+/** `git log -L` (lineHistory): each record is the commit, a NUL, then its patch; the file comes from "---" / "+++". */
+export function parseLineHistory(out: string): HistoryCommit[] {
+  const commits: HistoryCommit[] = [];
+  for (const rec of out.split('\x1e')) {
+    const nul = rec.indexOf('\0');
+    if (nul < 0) continue;
+    const [commit] = parseLog(`\x1e${rec.slice(0, nul)}`);
+    if (!commit) continue;
+    let from: string | null | undefined;
+    let to: string | null | undefined;
+    for (const line of rec.slice(nul + 1).split('\n')) {
+      if (from === undefined && line.startsWith('--- ')) from = patchPath(line.slice(4), 'a/');
+      else if (to === undefined && line.startsWith('+++ ')) {
+        to = patchPath(line.slice(4), 'b/');
+        break;
+      }
+    }
+    const path = to ?? from;
+    if (!path) {
+      commits.push(commit);
+      continue;
+    }
+    const kind: FileEntry['kind'] = !from ? 'added' : !to ? 'deleted' : from !== to ? 'renamed' : 'modified';
+    commits.push({ ...commit, file: { path, kind, group: 'changes', ...(kind === 'renamed' ? { origPath: from! } : {}) } });
+  }
+  return commits;
+}
+
+/** A path of a patch header ("a/x.txt", "/dev/null", or C-quoted as git writes unusual names). */
+function patchPath(raw: string, prefix: string): string | null {
+  const text = raw.replace(/\t.*$/, '');
+  if (text === '/dev/null') return null;
+  const name = text.startsWith('"') ? unquoteC(text) : text;
+  return name.startsWith(prefix) ? name.slice(prefix.length) : name;
+}
+
+/** git's C-style quoting: \" \\ \t \n and octal UTF-8 bytes. */
+function unquoteC(quoted: string): string {
+  const bytes: number[] = [];
+  const s = quoted.slice(1, -1);
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (ch !== '\\') {
+      bytes.push(...Buffer.from(ch, 'utf8'));
+      continue;
+    }
+    const next = s[++i];
+    if (/[0-7]/.test(next)) {
+      bytes.push(parseInt(s.slice(i, i + 3), 8));
+      i += 2;
+    } else {
+      bytes.push(({ n: 10, t: 9, r: 13, '"': 34, '\\': 92, a: 7, b: 8, f: 12, v: 11 } as Record<string, number>)[next] ?? next.charCodeAt(0));
+    }
+  }
+  return Buffer.from(bytes).toString('utf8');
+}
+
 export function parseNameStatus(out: string): FileEntry[] {
   const parts = out.split('\0');
   const files: FileEntry[] = [];

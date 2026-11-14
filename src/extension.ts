@@ -66,6 +66,17 @@ export function activate(ctx: vscode.ExtensionContext): void {
     cmd('jbCommitPanel.continueOperation', () => view.actions.continueOperation()),
     cmd('jbCommitPanel.skipCommit', () => view.actions.skipCommit()),
     cmd('jbCommitPanel.abortOperation', () => view.actions.abortOperation()),
+    // Show History (the History tab of the Git panel) and comparing a file: editor, explorer, palette.
+    cmd('jbCommitPanel.showHistory', (uri?: unknown) => view.history.show(uri instanceof vscode.Uri ? uri : undefined)),
+    cmd('jbCommitPanel.showHistoryForSelection', (uri?: unknown) => view.history.showForSelection(uri instanceof vscode.Uri ? uri : undefined)),
+    cmd('jbCommitPanel.compareWithRevision', (uri?: unknown) => view.history.compareWithRevision(uri instanceof vscode.Uri ? uri : undefined)),
+    cmd('jbCommitPanel.compareWithBranch', (uri?: unknown) => view.history.compareWithBranch(uri instanceof vscode.Uri ? uri : undefined)),
+    cmd('jbCommitPanel.ctx.showHistory', (c: RowContext) => {
+      const abs = first(c) && view.absolutePath(first(c)!.path);
+      if (abs) return view.history.show(vscode.Uri.file(abs));
+    }),
+    cmd('jbCommitPanel.history.affected', (c: LogFileContext) => c?.key && view.history.action('affected', c.key, c.paths?.[0] ?? '')),
+    cmd('jbCommitPanel.history.copyHash', (c: LogFileContext) => c?.key && view.history.action('copy', c.key, c.paths?.[0] ?? '')),
     // Conflicts dialog: the palette, and the Merge Conflicts files of Local Changes.
     cmd('jbCommitPanel.resolveConflicts', () => view.conflicts.show()),
     cmd('jbCommitPanel.ctx.resolveConflicts', (c: RowContext) => view.conflicts.show(view.filesForContext(c).map((f) => f.path))),

@@ -69,6 +69,12 @@ Prefer the commit form inside the panel? Turn on **Use non-modal commit interfac
 
 Anything that rewrites history or deletes data asks first. Editing commits that are already pushed warns that the branch will need a force push. The log refreshes by itself when branches, tags or HEAD move.
 
+## History
+
+**Show History** opens a **History** tab in the Git panel, as in JetBrains IDEs: the commits that changed a file, newest first and following renames (older commits show the name the file had), the file's diff in the selected commit and its message. Find it under **Git** in the context menu of the editor and of a file in the Explorer, in the menu of an editor tab, on a changed file in Local Changes and in the command palette. Right-click a commit for Compare with Local, Open Repository Version, Revert or Cherry-Pick Selected Changes, Get from Revision, Show All Affected Files (the commit in the Log), Copy Revision Number and more. Enter or a double-click opens the commit's diff window, F4 the file; × closes the tab.
+
+**Show History for Selection** does the same for the selected lines, and **History up to Here** (a file of a commit in the Log) starts at that commit. **Compare with Revision…** and **Compare with Branch…** (Git menu, command palette) open the diff window with the file as a commit of its history or a branch has it against your working file.
+
 ## Conflicts
 
 When a merge, rebase, cherry-pick, revert or stash stops on conflicts, the **Conflicts** dialog opens, as in JetBrains IDEs. It lists the files in conflict and what each side did to them: **Yours** is your branch, **Theirs** is what comes in (in a rebase, Yours is the branch being rebased). **Accept Yours** or **Accept Theirs** takes one side for the selected files, even several at once; a side that deleted the file deletes it. **Merge…** (Enter, double-click) opens VS Code's three-way merge editor for the file; when you close it, the dialog comes back with what is left. When nothing is left in conflict, the dialog closes and offers to **Continue** the rebase (cherry-pick, revert) or to **Commit…** the merge, with the message git prepared.
@@ -109,6 +115,7 @@ On Windows and Linux use Ctrl instead of ⌘ and Alt instead of ⌥.
 | Log | ⌘C | Copy the commit hash (several: separated by spaces) |
 | Log | F2 | Edit Commit Message… |
 | Files of a commit | F4 | Jump to Source |
+| History | ↑ ↓, Enter, ⌘D, F4 | Select a commit, its diff window, Jump to Source |
 | Branches | Enter, double-click | Show only this branch |
 | Branches | Delete | Delete the branch |
 | Diff window | Esc | Close |

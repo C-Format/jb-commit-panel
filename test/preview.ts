@@ -211,6 +211,18 @@ async function main() {
     ...c, message: i === 1 ? `${c.subject}\n\nТело сообщения: подробности изменения.` : c.subject, pushed: i >= 3,
   }));
 
+  // Show History of a file renamed on the way: its commits, newest first, each with its path then.
+  const histCommit = (n: number, subject: string, file: object) => ({
+    hash: `h${n}`.padEnd(40, String(n)), parents: n === 1 ? [] : [`h${n - 1}`.padEnd(40, String(n - 1))],
+    author: n % 2 ? 'Анастасия' : 'Other Dev', email: 'dev@example.com', time: 1762500000 + n * 3600, refs: [], subject, file,
+  });
+  const history = [
+    histCommit(4, 'Камеры: сервер по умолчанию из плана', { path: 'backend/api/cameras.py', kind: 'modified', group: 'changes' }),
+    histCommit(3, 'Переименование модуля камер', { path: 'backend/api/cameras.py', origPath: 'backend/api/old_cameras.py', kind: 'renamed', group: 'changes' }),
+    histCommit(2, 'Фильтр по tenant_id', { path: 'backend/api/old_cameras.py', kind: 'modified', group: 'changes' }),
+    histCommit(1, 'API камер', { path: 'backend/api/old_cameras.py', kind: 'added', group: 'changes' }),
+  ];
+
   interface PageOptions {
     view?: 'panel' | 'dialog' | 'diff' | 'push' | 'message' | 'rebase' | 'conflicts';
     /** Panel: fields of the state message to change. */
@@ -242,6 +254,7 @@ const DIFF = ${JSON.stringify(diff(0, ''))};
 const LOG = ${JSON.stringify(log)};
 const STASHES = ${JSON.stringify(stashes)};
 const PUSH = ${JSON.stringify(push)};
+const HISTORY = ${JSON.stringify(history)};
 const VIEW = ${JSON.stringify(view)};
 window.__sent = [];
 window.acquireVsCodeApi = () => ({
@@ -262,6 +275,13 @@ window.acquireVsCodeApi = () => ({
       setTimeout(() => window.postMessage({ ...DIFF, editable: true, requestId: 999, path: m.path, origLabel: '3e4bc481  ' + m.path, modified: m.content, version: 'edit' + m.content.length }, '*'), 60);
     }
     if (m.type === 'logRefsRequest') window.postMessage({ type: 'logRefs', refs: LOG.refs }, '*');
+    if (m.type === 'fileHistoryLoad') setTimeout(() => window.postMessage({ type: 'fileHistory', target: m.target, commits: HISTORY, more: false }, '*'), 10);
+    if (m.type === 'fileHistorySelect') {
+      const c = HISTORY.find((x) => x.hash === m.hash);
+      window.postMessage({ type: 'fileHistoryDetails', hash: m.hash, details: { hash: c.hash, parents: c.parents, author: c.author, email: c.email, time: c.time,
+        committer: c.author, committerEmail: c.email, committerTime: c.time, message: c.subject + '\\n\\nПодробности изменения.' } }, '*');
+    }
+    if (m.type === 'fileHistoryDiff') window.postMessage({ ...DIFF, pane: 'history', requestId: m.requestId, path: m.path, origLabel: 'h1000000  ' + m.path, modLabel: m.hash.slice(0, 8) + '  ' + m.path }, '*');
     if (m.type === 'stashList') window.postMessage({ type: 'stashes', stashes: STASHES }, '*');
     if (m.type === 'stashFilesRequest') window.postMessage({ type: 'stashFiles', hash: m.hash, files: m.hash === STASHES[0].hash ? LOG.files.slice(0, 3) : LOG.files.slice(3), iconCss: '' }, '*');
     if (m.type === 'stashDiff') window.postMessage({ ...DIFF, pane: 'stash', requestId: m.requestId, path: m.path, origLabel: '3e4bc481  ' + m.path, modLabel: 'stash@{0}  ' + m.path }, '*');
@@ -336,6 +356,9 @@ ${o.script ? `window.addEventListener('load', () => setTimeout(() => { ${o.scrip
     view: 'push',
     init: { type: 'pushInit', info: pushInfo, prefs: { pushTags: true, tagsMode: 'all', preview: true, mode: 'unified' } },
     script: `document.querySelector('#pList .pcommit:last-child').click();`,
+  });
+  page('history', {
+    ui: { ...base, tab: 'history', history: { leftWidth: 560, mode: 'unified', collapse: true, target: { path: 'backend/api/cameras.py' } } },
   });
   page('rebasing', {
     ui: { ...base, mode: 'unified' },

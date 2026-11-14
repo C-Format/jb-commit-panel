@@ -1,6 +1,6 @@
 // The files menu of a commit in the Log, with real clicks: right-click f.txt of "change" → the menu in
 // the JetBrains order → Revert Selected Changes; g.txt → Get from Revision → Get in the dialog; two files
-// → no History up to Here; f.txt → History up to Here → the log of f.txt from that commit back.
+// → no History up to Here; f.txt → History up to Here → the History tab of f.txt from that commit back.
 // Run: npm run build && node test/clicks/filesmenu.mjs
 import { launch, META, sleep } from './harness.mjs';
 
@@ -67,10 +67,11 @@ try {
   await panel.click(await file('f.txt'), { button: 'right' });
   await sleep(1200);
   await t.pickMenu('History up to Here');
-  await sleep(2000);
-  const log = await panel.run(`({ paths: doc.getElementById('lgf-paths').textContent,
-    rows: [...doc.querySelectorAll('.commit-row .c-subject')].map((e) => e.textContent) })`);
-  t.check('History up to Here: the log of f.txt from that commit back', log.rows.join() === 'change,base' && log.paths.includes('f.txt'), log);
+  await sleep(2500);
+  await panel.waitFor('#hsList .hist-row', 'base');
+  const history = await panel.run(`({ label: doc.getElementById('tabHistoryLabel').textContent,
+    rows: [...doc.querySelectorAll('#hsList .hist-row .hist-subject')].map((e) => e.textContent) })`);
+  t.check('History up to Here: the History tab of f.txt from that commit back', history.label === 'History: f.txt' && history.rows.join() === 'change,base', history);
   await t.finish();
 } catch (e) {
   await t.finish(e);

@@ -238,10 +238,12 @@ export class LogView {
         return true;
       case 'logNavigate': {
         const c = this.commits[this.byHash.get(m.hash) ?? -1];
-        const target = m.to === 'parent'
+        const target = m.to === 'self' ? c?.hash : m.to === 'parent'
           ? c?.parents[0]
           : this.commits.find((x) => x.parents.includes(m.hash))?.hash;
         if (target) this.reveal(target);
+        // Show All Affected Files before the first page came: once it is there.
+        else if (m.to === 'self') this.pendingReveal = m.hash;
         return true;
       }
       case 'logPicked': {
@@ -260,18 +262,6 @@ export class LogView {
         this.persist();
         this.syncFilterUi();
         this.reload(true);
-        return true;
-      }
-      case 'logHistory': {
-        // History up to Here: this file from this revision back, through the Branch and Paths filters.
-        const f = this.ui.filter;
-        f.compare = undefined;
-        f.branch = m.rev;
-        f.paths = [m.path];
-        this.persist();
-        this.syncFilterUi();
-        this.reload(true);
-        this.list.focus();
         return true;
       }
       case 'logCompare':
@@ -350,6 +340,7 @@ export class LogView {
       }
     }
     this.render();
+    if (this.pendingReveal && this.reveal(this.pendingReveal)) this.pendingReveal = undefined;
   }
 
   // ---------------------------------------------------------------- commit list
@@ -617,6 +608,9 @@ export class LogView {
   }
 
   /** Scrolls to a commit and selects it (a branch picked in the Branches pane). */
+  /** A commit to select as soon as a page has it (Show All Affected Files from the History tab). */
+  private pendingReveal?: string;
+
   private reveal(hash: string): boolean {
     const i = this.byHash.get(hash);
     if (i === undefined) return false;

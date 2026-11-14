@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.18.0
+
+- **Show History**: a History tab in the Git panel with the commits that changed a file (following renames), the file's diff in each and its message. From Git → Show History in the editor and Explorer context menus, the editor tab menu, a changed file in Local Changes and the command palette. Its commits have the files menu of the Log, plus Show All Affected Files and Copy Revision Number.
+- **Show History for Selection**: the commits that changed the selected lines.
+- **History up to Here** opens the History tab from that commit back.
+- **Compare with Revision…** and **Compare with Branch…** for a file.
+
 ## 0.17.0
 
 - Log: a context menu for the files of a commit (and of several selected commits together): Show Diff, Compare with Local, Compare Before with Local, Jump to Source (F4), Open Repository Version, Revert Selected Changes, Cherry-Pick Selected Changes, Create Patch…, Get from Revision, History up to Here, Copy Path, Copy Absolute Path.

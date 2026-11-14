@@ -358,6 +358,27 @@ exports.run = async () => {
     await vscode.commands.executeCommand('jbCommitPanel.logFile.copyPath', { key: mChange, paths: ['m1.txt', 'cf1.txt'] });
     const copied = await vscode.env.clipboard.readText();
     check('Copy Path copies the paths of the selected files', copied === 'm1.txt\ncf1.txt', copied);
+
+    // Show History of a file, Compare with Branch… and Compare with Revision… (the first item of their pick).
+    const aUri = vscode.Uri.file(path.join(ws, 'a.txt'));
+    let historyError = '';
+    await vscode.commands.executeCommand('jbCommitPanel.showHistory', aUri).then(undefined, (e) => (historyError = String(e)));
+    check('Show History of a file runs', !historyError, historyError);
+    const pickFirst = async (command) => {
+      const pending = vscode.commands.executeCommand(command, aUri);
+      await sleep(1500);
+      await vscode.commands.executeCommand('workbench.action.acceptSelectedQuickOpenItem');
+      await pending;
+      await sleep(1500);
+      return labels().find((l) => / ↔ Working Tree$/.test(l) && l.includes('a.txt: '));
+    };
+    const byBranch = await pickFirst('jbCommitPanel.compareWithBranch');
+    check('Compare with Branch… opens the diff window of the file against the working tree', !!byBranch && (!modal || !byBranch.startsWith('1:')), labels());
+    if (modal) await vscode.commands.executeCommand('workbench.action.closeModalEditor');
+    const byRevision = await pickFirst('jbCommitPanel.compareWithRevision');
+    const lastA = git('log', '-1', '--format=%h', '--abbrev=8', '--', 'a.txt').trim();
+    check('Compare with Revision… opens it for a commit of the file\'s history', !!byRevision && byRevision.endsWith(`a.txt: ${lastA} ↔ Working Tree`), [byRevision, lastA, labels()]);
+    if (modal) await vscode.commands.executeCommand('workbench.action.closeModalEditor');
   } catch (e) {
     check('no exceptions', false, String(e?.stack ?? e));
   } finally {

@@ -9,7 +9,7 @@ import * as vscode from 'vscode';
 import type { CommitDiff } from './diffWindow';
 import type { CombinedRevs, Git } from './git';
 import type { FileRevision, GitLog } from './log';
-import type { FileEntry, ToWebview } from './shared/protocol';
+import type { FileEntry, HistoryTarget } from './shared/protocol';
 import { errorText, MAX_DIFF_BYTES } from './util';
 
 /** Open Repository Version: a file as a revision has it, read-only. */
@@ -34,8 +34,8 @@ export interface LogFilesHost {
   refresh(): Promise<void>;
   /** The Conflicts dialog, after changes that didn't apply cleanly. */
   resolveConflicts(): Promise<boolean>;
-  /** Post to the panel webview. */
-  post(m: ToWebview): void;
+  /** The History tab (History up to Here). */
+  showHistory(target: HistoryTarget): Promise<void>;
 }
 
 interface Resolved {
@@ -223,11 +223,11 @@ export class LogFiles {
     }
   }
 
-  /** History up to Here: the Log of this file from this commit back. */
+  /** History up to Here: the History tab of this file from this commit back. */
   async historyUpToHere(c: LogFileContext | undefined): Promise<void> {
     const r = await this.resolve(c);
     const f = r?.files[0];
-    if (f) this.host.post({ type: 'logHistory', rev: f.rev.slice(0, 12), path: f.entry.path });
+    if (f) await this.host.showHistory({ path: f.entry.path, rev: f.rev });
   }
 
   async copyPaths(c: LogFileContext | undefined, absolute: boolean): Promise<void> {

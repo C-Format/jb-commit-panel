@@ -496,7 +496,7 @@ try {
   check('log: ⌘C copies the selected hash', r.copied.startsWith('f2') && r.copied.length === 40, r.copied);
 
   // The files menu of a commit: rows carry the commit and the selected files (not the Local Changes
-  // menu); F4 is Jump to Source; History up to Here filters the log by revision and path.
+  // menu); F4 is Jump to Source.
   r = await evaluate(`(async () => {
     const sel = sent('logSelect').at(-1).hash;
     const rows = () => [...document.querySelectorAll('#lgFiles .row.file')];
@@ -513,25 +513,13 @@ try {
     tree.focus();
     key(tree, { key: 'F4' });
     const f4 = sent('commitFiles').at(-1);
-    const loads = sent('logLoad').length;
-    reply({ type: 'logHistory', rev: 'f2000000abcd', path: 'packaging/apply_plan.py' });
-    await wait(80);
-    const after = {
-      branch: document.getElementById('lgf-branch').textContent, paths: document.getElementById('lgf-paths').textContent,
-      load: sent('logLoad').at(-1), reloaded: sent('logLoad').length > loads, focused: document.activeElement === document.getElementById('lgList'),
-    };
-    document.querySelector('#lgf-branch [data-clear]')?.click();
-    document.querySelector('#lgf-paths [data-clear]')?.click();
-    await wait(80);
-    return { sel, single, several, f4, after };
+    return { sel, single, several, f4 };
   })()`);
   check('log files menu: a file row belongs to the commit and has that file', r.single.webviewSection === 'logFile' && r.single.key === r.sel
     && JSON.stringify(r.single.paths) === '["packaging/apply_plan.py"]' && r.single.multi === false && typeof r.single.deleted === 'boolean', r.single);
   check('log files menu: with several files selected the menu gets all of them', r.several.webviewSection === 'logFile' && r.several.multi === true
     && r.several.paths.length === 2 && r.several.paths.includes('packaging/apply_plan.py'), r.several);
   check('log files menu: F4 is Jump to Source for the selected files', r.f4?.action === 'open' && r.f4.key === r.sel && r.f4.paths.length === 2, r.f4);
-  check('log files menu: History up to Here shows the log of the file from that revision', r.after.reloaded && r.after.load.filter.branch === 'f2000000abcd'
-    && JSON.stringify(r.after.load.filter.paths) === '["packaging/apply_plan.py"]' && r.after.branch.includes('f2000000abcd') && r.after.focused, r.after);
 
   r = await evaluate(`(async () => {
     const input = document.getElementById('lgText');
@@ -1227,6 +1215,57 @@ try {
   check('fixup dialog: Commit in the ∨ menu just commits', r.plain?.rebase === false && r.plain.push === false && r.commits === 4, r.plain);
   check('fixup dialog: a normal Commit… afterwards gets its draft, Commit and Commit and Push… back', r.back.message === 'the draft of a normal commit'
     && r.back.button === 'Commit' && r.back.alt.startsWith('Commit and Push…') && !r.back.amendDisabled, r.back);
+
+  // ------------------------------------------------------------ History tab (Show History)
+  await open('history', 1500, 460);
+  await evaluate(helpers);
+  r = await evaluate(`(async () => {
+    await wait(200);
+    const list = document.getElementById('hsList');
+    const rows = () => [...list.querySelectorAll('.hist-row')];
+    const tab = document.getElementById('tabHistory');
+    const first = {
+      tab: !tab.hidden && tab.classList.contains('on'), label: document.getElementById('tabHistoryLabel').textContent,
+      load: sent('fileHistoryLoad').at(-1)?.target, rows: rows().length, selected: rows().findIndex((e) => e.classList.contains('selected')),
+      at: rows().map((e) => e.querySelector('.hist-at')?.textContent ?? ''),
+      diff: sent('fileHistoryDiff').at(-1), details: document.getElementById('hsDetails').textContent,
+      ctx: JSON.parse(rows()[2].dataset.vscodeContext),
+    };
+    list.focus();
+    key(list, { key: 'ArrowDown' });
+    key(list, { key: 'ArrowDown' });
+    await wait(80);
+    const moved = { selected: rows().findIndex((e) => e.classList.contains('selected')), diff: sent('fileHistoryDiff').at(-1), select: sent('fileHistorySelect').at(-1) };
+    key(list, { key: 'Enter' });
+    const enter = sent('fileHistoryAction').at(-1);
+    document.getElementById('hsCompare').click();
+    const compare = sent('fileHistoryAction').at(-1);
+    key(list, { key: 'F4' });
+    const f4 = sent('open').at(-1);
+    // Show History of another file (or lines): the tab follows.
+    reply({ type: 'fileHistoryShow', target: { path: 'packaging/plan.py', lines: [3, 7] } });
+    await wait(80);
+    const other = { label: document.getElementById('tabHistoryLabel').textContent, load: sent('fileHistoryLoad').at(-1)?.target, head: document.getElementById('hsHead').textContent };
+    document.getElementById('tabHistoryClose').click();
+    await wait(30);
+    const closed = { hidden: document.getElementById('tabHistory').hidden, log: document.getElementById('tabLog').classList.contains('on') };
+    return { first, moved, enter, compare, f4, other, closed, hashes: HISTORY.map((c) => c.hash) };
+  })()`);
+  const HH = r.hashes;
+  check('history tab: "History: cameras.py" opens and asks for the history of the file', r.first.tab && r.first.label === 'History: cameras.py'
+    && r.first.load?.path === 'backend/api/cameras.py' && r.first.rows === 4, r.first);
+  check('history tab: the newest commit selected, its diff and message shown', r.first.selected === 0 && r.first.diff?.hash === HH[0]
+    && r.first.diff.path === 'backend/api/cameras.py' && r.first.details.includes('Подробности изменения.'), r.first);
+  check('history tab: commits before the rename say the old name', r.first.at.join() === ',,old_cameras.py,old_cameras.py', r.first.at);
+  check('history tab: a commit row gets the files menu for the file as it was then', r.first.ctx.webviewSection === 'logFile' && r.first.ctx.key === HH[2]
+    && JSON.stringify(r.first.ctx.paths) === '["backend/api/old_cameras.py"]' && r.first.ctx.history === true, r.first.ctx);
+  check('history tab: ↓ selects the next commit, its diff with the path it had', r.moved.selected === 2 && r.moved.diff?.hash === HH[2]
+    && r.moved.diff.path === 'backend/api/old_cameras.py' && r.moved.select?.hash === HH[2], r.moved);
+  check('history tab: Enter is Show Diff, the toolbar Compare with Local, F4 opens the file as it is now', r.enter?.action === 'showDiff' && r.enter.hash === HH[2]
+    && r.compare?.action === 'compareLocal' && r.f4?.path === 'backend/api/cameras.py', [r.enter, r.compare, r.f4]);
+  check('history tab: Show History for Selection of another file takes the tab over', r.other.label === 'History: plan.py:3-7'
+    && JSON.stringify(r.other.load) === '{"path":"packaging/plan.py","lines":[3,7]}' && r.other.head.includes('lines 3–7'), r.other);
+  check('history tab: × closes it, the Log takes its place', r.closed.hidden && r.closed.log, r.closed);
 
   // ------------------------------------------------------------ Conflicts dialog
   await open('conflicts', 800, 460);

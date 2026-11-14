@@ -6,7 +6,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import {
-  autosquashSteps, combineChanges, filesWithConflictMarkers, Git, type LogQuery, parseStatus, rebaseTodo, squashSteps,
+  autosquashSteps, combineChanges, filesWithConflictMarkers, Git, type LogQuery, parseLineHistory, parseStatus, rebaseTodo, squashSteps,
 } from '../src/git';
 import { squashMessage } from '../src/shared/messages';
 import type { FileEntry } from '../src/shared/protocol';
@@ -499,6 +499,7 @@ async function main() {
     await severalCommits();
     await conflictsDialog();
     await commitFilesMenu();
+    await fileHistory();
 
     // Parser edge cases.
     assert.deepEqual(parseStatus(''), []);
@@ -802,6 +803,56 @@ async function commitFilesMenu(): Promise<void> {
     assert.equal(c('diff', '--cached', '--name-only').trim(), '', 'nothing staged');
     assert.deepEqual((await git.workingTreeChanges(repo, base, ['a.txt'])).map((f) => f.path), []);
     assert.deepEqual((await git.workingTreeChanges(repo, change, ['a.txt'])).map((f) => `${f.kind}:${f.path}`), ['modified:a.txt']);
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+}
+
+/** Show History: a file's commits through a rename, from a commit back, and the history of some lines. */
+async function fileHistory(): Promise<void> {
+  const repo = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'jbcp-history-')));
+  try {
+    const c = (...args: string[]) => sh(repo, ...args);
+    c('init', '-q', '-b', 'main');
+    c('config', 'user.email', 'test@example.com');
+    c('config', 'user.name', 'Test');
+    c('config', 'commit.gpgsign', 'false');
+    write(repo, 'old.txt', 'a\nb\nc\nd\ne\n');
+    write(repo, 'other.txt', 'x\n');
+    c('add', '-A');
+    c('commit', '-q', '-m', 'add');
+    write(repo, 'old.txt', 'a\nB\nc\nd\ne\n');
+    c('commit', '-q', '-am', 'edit');
+    write(repo, 'other.txt', 'y\n');
+    c('commit', '-q', '-am', 'not this file');
+    c('mv', 'old.txt', 'new.txt');
+    c('commit', '-q', '-m', 'rename');
+    const rename = c('rev-parse', 'HEAD').trim();
+    write(repo, 'new.txt', 'a\nB\nc\nD\ne\n');
+    c('commit', '-q', '-am', 'later');
+
+    const all = await git.fileHistory(repo, 'new.txt');
+    assert.deepEqual(all.commits.map((h) => `${h.subject} ${h.file?.kind}:${h.file?.origPath ? `${h.file.origPath}→` : ''}${h.file?.path}`), [
+      'later modified:new.txt', 'rename renamed:old.txt→new.txt', 'edit modified:old.txt', 'add added:old.txt',
+    ], 'the commits of the file through its rename, each with its path then');
+    assert.equal(all.more, false);
+    const upTo = await git.fileHistory(repo, 'new.txt', { rev: rename });
+    assert.deepEqual(upTo.commits.map((h) => h.subject), ['rename', 'edit', 'add'], 'History up to Here');
+    const capped = await git.fileHistory(repo, 'new.txt', { max: 2 });
+    assert.ok(capped.commits.length === 2 && capped.more);
+
+    const line4 = await git.lineHistory(repo, 'new.txt', [4, 4]);
+    assert.deepEqual(line4.commits.map((h) => `${h.subject} ${h.file?.kind}:${h.file?.path}`), ['later modified:new.txt', 'add added:old.txt'],
+      'the commits that changed line 4, back through the rename');
+    const line2 = await git.lineHistory(repo, 'new.txt', [2, 2]);
+    assert.deepEqual(line2.commits.map((h) => `${h.subject} ${h.file?.kind}:${h.file?.path}`), ['edit modified:old.txt', 'add added:old.txt']);
+    await assert.rejects(git.lineHistory(repo, 'new.txt', [40, 41]), /lines|line/i, 'lines past the end: git says so');
+
+    // Names git quotes in patch headers.
+    const fields = ['f'.repeat(40), '', 'A', 'a@x', '1', '', 'subject'].join('\x1f');
+    const quoted = parseLineHistory(`\x1e${fields}\0\ndiff --git "a/d\\303\\251j\\303\\240 vu.txt" "b/d\\303\\251j\\303\\240 vu.txt"\n`
+      + `--- "a/d\\303\\251j\\303\\240 vu.txt"\n+++ "b/d\\303\\251j\\303\\240 vu.txt"\n@@ -1 +1 @@\n`);
+    assert.equal(quoted[0].file?.path, 'déjà vu.txt');
   } finally {
     fs.rmSync(repo, { recursive: true, force: true });
   }

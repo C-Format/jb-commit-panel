@@ -2,7 +2,7 @@
   "name": "jb-commit-panel",
   "displayName": "JB Commit Panel",
   "description": "JetBrains-style Git tool window: Local Changes with the diff in the panel, Commit Changes and Push Commits dialogs, Stash, and a Log with the commit graph, branches and filters.",
-  "version": "0.17.0",
+  "version": "0.18.0",
   "publisher": "DrFormat",
   "license": "MIT",
   "icon": "resources/icon.png",
@@ -50,6 +50,9 @@
         }
       ]
     },
+    "submenus": [
+      { "id": "jbCommitPanel.git", "label": "Git" }
+    ],
     "customEditors": [
       {
         "viewType": "jbCommitPanel.commitDialog",
@@ -122,6 +125,13 @@
       { "command": "jbCommitPanel.log.compareLocal", "title": "Compare with Local" },
       { "command": "jbCommitPanel.log.compareVersions", "title": "Compare Versions" },
       { "command": "jbCommitPanel.resolveConflicts", "title": "Resolve Conflicts…", "category": "JB Commit Panel" },
+      { "command": "jbCommitPanel.showHistory", "title": "Show History", "category": "JB Commit Panel" },
+      { "command": "jbCommitPanel.showHistoryForSelection", "title": "Show History for Selection", "category": "JB Commit Panel" },
+      { "command": "jbCommitPanel.compareWithRevision", "title": "Compare with Revision…", "category": "JB Commit Panel" },
+      { "command": "jbCommitPanel.compareWithBranch", "title": "Compare with Branch…", "category": "JB Commit Panel" },
+      { "command": "jbCommitPanel.ctx.showHistory", "title": "Show History" },
+      { "command": "jbCommitPanel.history.affected", "title": "Show All Affected Files" },
+      { "command": "jbCommitPanel.history.copyHash", "title": "Copy Revision Number" },
       { "command": "jbCommitPanel.ctx.resolveConflicts", "title": "Resolve Conflicts…" },
       { "command": "jbCommitPanel.logFile.showDiff", "title": "Show Diff" },
       { "command": "jbCommitPanel.logFile.compareLocal", "title": "Compare with Local" },
@@ -240,6 +250,13 @@
         { "command": "jbCommitPanel.log.pushUpTo", "when": "false" },
         { "command": "jbCommitPanel.log.compareVersions", "when": "false" },
         { "command": "jbCommitPanel.ctx.resolveConflicts", "when": "false" },
+        { "command": "jbCommitPanel.showHistory", "when": "resourceScheme == file" },
+        { "command": "jbCommitPanel.showHistoryForSelection", "when": "editorIsOpen && resourceScheme == file" },
+        { "command": "jbCommitPanel.compareWithRevision", "when": "resourceScheme == file" },
+        { "command": "jbCommitPanel.compareWithBranch", "when": "resourceScheme == file" },
+        { "command": "jbCommitPanel.ctx.showHistory", "when": "false" },
+        { "command": "jbCommitPanel.history.affected", "when": "false" },
+        { "command": "jbCommitPanel.history.copyHash", "when": "false" },
         { "command": "jbCommitPanel.logFile.showDiff", "when": "false" },
         { "command": "jbCommitPanel.logFile.compareLocal", "when": "false" },
         { "command": "jbCommitPanel.logFile.compareBeforeLocal", "when": "false" },
@@ -253,6 +270,21 @@
         { "command": "jbCommitPanel.logFile.copyPath", "when": "false" },
         { "command": "jbCommitPanel.logFile.copyAbsolutePath", "when": "false" }
       ],
+      "editor/context": [
+        { "submenu": "jbCommitPanel.git", "when": "resourceScheme == file", "group": "9_jbcp@1" }
+      ],
+      "explorer/context": [
+        { "submenu": "jbCommitPanel.git", "when": "resourceScheme == file && !explorerResourceIsFolder", "group": "7_jbcp@1" }
+      ],
+      "editor/title/context": [
+        { "command": "jbCommitPanel.showHistory", "when": "resourceScheme == file", "group": "9_jbcp@1" }
+      ],
+      "jbCommitPanel.git": [
+        { "command": "jbCommitPanel.showHistory", "group": "1_history@1" },
+        { "command": "jbCommitPanel.showHistoryForSelection", "when": "editorTextFocus", "group": "1_history@2" },
+        { "command": "jbCommitPanel.compareWithRevision", "group": "2_compare@1" },
+        { "command": "jbCommitPanel.compareWithBranch", "group": "2_compare@2" }
+      ],
       "view/title": [
         { "command": "jbCommitPanel.refresh", "when": "view == jbCommitPanel.localChanges", "group": "navigation" },
         { "command": "jbCommitPanel.openSettings", "when": "view == jbCommitPanel.localChanges", "group": "settings" }
@@ -264,6 +296,7 @@
         { "command": "jbCommitPanel.ctx.commitDirectory", "when": "webviewId == 'jbCommitPanel.localChanges' && nodeKind == 'dir' && !selection", "group": "1_vcs@1" },
         { "command": "jbCommitPanel.ctx.rollback", "when": "webviewId =~ /^jbCommitPanel\\.(localChanges|commitDialog)$/ && webviewSection =~ /^(file|node)$/", "group": "1_vcs@2" },
         { "command": "jbCommitPanel.ctx.diffInEditor", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection == 'file'", "group": "2_show@1" },
+        { "command": "jbCommitPanel.ctx.showHistory", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection == 'file' && group != 'unversioned' && !multi", "group": "2_show@3" },
         { "command": "jbCommitPanel.ctx.open", "when": "webviewId =~ /^jbCommitPanel\\.(localChanges|commitDialog)$/ && webviewSection == 'file'", "group": "2_show@2" },
         { "command": "jbCommitPanel.ctx.copyPath", "when": "webviewId =~ /^jbCommitPanel\\.(localChanges|commitDialog)$/ && webviewSection == 'file'", "group": "3_copy@1" },
         { "command": "jbCommitPanel.ctx.copyAbsolutePath", "when": "webviewId =~ /^jbCommitPanel\\.(localChanges|commitDialog)$/ && webviewSection == 'file'", "group": "3_copy@2" },
@@ -305,7 +338,9 @@
         { "command": "jbCommitPanel.logFile.cherryPick", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection == 'logFile'", "group": "3_changes@2" },
         { "command": "jbCommitPanel.logFile.createPatch", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection == 'logFile'", "group": "3_changes@3" },
         { "command": "jbCommitPanel.logFile.getRevision", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection == 'logFile'", "group": "3_changes@4" },
-        { "command": "jbCommitPanel.logFile.history", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection == 'logFile' && !multi", "group": "4_history@1" },
+        { "command": "jbCommitPanel.logFile.history", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection == 'logFile' && !multi && !history", "group": "4_history@1" },
+        { "command": "jbCommitPanel.history.affected", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection == 'logFile' && history", "group": "4_history@2" },
+        { "command": "jbCommitPanel.history.copyHash", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection == 'logFile' && history", "group": "5_copy@0" },
         { "command": "jbCommitPanel.logFile.copyPath", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection == 'logFile'", "group": "5_copy@1" },
         { "command": "jbCommitPanel.logFile.copyAbsolutePath", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection == 'logFile'", "group": "5_copy@2" },
         { "command": "jbCommitPanel.branch.checkout", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection == 'branch' && !current", "group": "1_checkout@1" },

@@ -7,6 +7,7 @@ import { ConflictsDialog } from './conflicts';
 import { filesWithConflictMarkers, Git, isInSequencerState, type OperationState } from './git';
 import { getGitApi, type GitAPI } from './gitApi';
 import { DiffWindow } from './diffWindow';
+import { FileHistory } from './history';
 import { IconResolver } from './icons';
 import { GitLog } from './log';
 import { LogActions } from './logActions';
@@ -158,6 +159,8 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
   readonly actions: LogActions;
   /** The context menu of the files of a commit in the Log. */
   readonly logFiles: LogFiles;
+  /** Show History (the History tab), Compare with Revision… / Branch…. */
+  readonly history: FileHistory;
   /** Stash tab of the panel. */
   readonly stash: StashController;
   /** Push Commits dialog (⇧⌘K). */
@@ -234,9 +237,24 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
       openFile: (relPath) => this.openFile(relPath),
       refresh: () => this.refresh(),
       resolveConflicts: () => this.conflicts.showAfterOperation(),
+      showHistory: (target) => this.history.open(target),
+    });
+    this.history = new FileHistory({
+      git: () => this.git,
+      root: () => this.root,
+      locate: (uri) => this.locate(uri),
+      logFiles: this.logFiles,
       post: (m) => {
         if (this.panelClient) this.postTo(this.panelClient, m);
       },
+      showPanel: async () => {
+        await vscode.commands.executeCommand(`${LocalChangesView.viewId}.focus`);
+      },
+      revealInLog: async (hash) => {
+        await this.showTab('log');
+        if (this.panelClient) this.postTo(this.panelClient, { type: 'logNavigate', hash, to: 'self' });
+      },
+      showDiff: (diff) => this.diffWindow.show(diff),
     });
     this.stash = new StashController({
       git: () => this.git,
@@ -386,6 +404,10 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
         if (client.kind === 'panel') await this.actions.editMessage({ hash: m.hash });
         return;
       }
+      if (FileHistory.handles(m)) {
+        if (client.kind === 'panel') await this.history.handle(m);
+        return;
+      }
       if (StashController.handles(m)) {
         if (client.kind === 'panel') await this.stash.handle(m);
         return;
@@ -494,6 +516,23 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
         : this.repoOfActiveEditor() ?? this.repos[0];
     if (next !== this.root) await this.setRoot(next, false);
     if (refresh) this.scheduleRefresh(0);
+  }
+
+  /**
+   * The repository a file is in and its path there (Show History of any file of the workspace); that
+   * repository becomes the current one when it isn't.
+   */
+  async locate(uri: vscode.Uri): Promise<{ root: string; rel: string } | undefined> {
+    await this.initialized;
+    if (uri.scheme !== 'file') return undefined;
+    const file = realPath(uri.fsPath);
+    const root = this.repos.filter((r) => file.startsWith(r + path.sep)).sort((a, b) => b.length - a.length)[0];
+    if (!root) return undefined;
+    if (root !== this.root) {
+      await this.setRoot(root, true);
+      await this.refresh();
+    }
+    return { root, rel: path.relative(root, file).split(path.sep).join('/') };
   }
 
   private repoOfActiveEditor(): string | undefined {

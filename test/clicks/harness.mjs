@@ -196,11 +196,15 @@ export async function launch({ setup = () => {}, settings = {}, maximize = true 
     await mouse(b.x, b.y);
   };
 
-  /** A VS Code command run by the holder inside VS Code (setup steps, not what is being checked). */
+  /**
+   * A VS Code command run by the holder inside VS Code (setup steps, not what is being checked);
+   * "open:<path>" opens a workspace file, "config:<key>" reads a setting.
+   */
   const command = async (name, ...args) => {
     const out = path.join(tmp, 'cmd.out.json');
     fs.rmSync(out, { force: true });
-    const request = name.startsWith('config:') ? { config: name.slice(7) } : name.startsWith('status:') ? { status: name.slice(7) } : { command: name, args };
+    const request = name.startsWith('config:') ? { config: name.slice(7) } : name.startsWith('status:') ? { status: name.slice(7) }
+      : name.startsWith('open:') ? { open: name.slice(5) } : { command: name, args };
     fs.writeFileSync(path.join(tmp, 'cmd.json'), JSON.stringify(request));
     for (let i = 0; i < 100 && !fs.existsSync(out); i++) await sleep(100);
     const r = JSON.parse(fs.readFileSync(out, 'utf8'));

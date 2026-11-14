@@ -5,11 +5,12 @@ import type { DiffMode, FileEntry, StateMessage, SyntaxPalette, ToWebview } from
 import { ChangesTree } from './changesTree';
 import { DiffPane } from './diffPane';
 import { $, attr, dragHandle, esc, icon, post, primaryMod, tb, vscodeApi } from './dom';
+import { defaultHistoryUi, type HistoryUiState, historyTitle, HistoryView } from './historyView';
 import { defaultLogUi, type LogUiState, LogView } from './logView';
 import { defaultStashUi, type StashUiState, StashView } from './stashView';
 import type { Row } from './tree';
 
-type Tab = 'changes' | 'stash' | 'log';
+type Tab = 'changes' | 'stash' | 'log' | 'history';
 
 interface Persisted {
   leftWidth: number;
@@ -27,6 +28,8 @@ interface Persisted {
   tab: Tab;
   log: LogUiState;
   stash: StashUiState;
+  /** The History tab (Show History); open while it has a target. */
+  history: HistoryUiState;
 }
 
 export function startPanel(): void {
@@ -43,8 +46,9 @@ export function startPanel(): void {
     toggles: {},
     collapsed: [],
     ...saved,
-    tab: saved.tab === 'log' || saved.tab === 'stash' ? saved.tab : 'changes',
+    tab: saved.tab === 'log' || saved.tab === 'stash' || (saved.tab === 'history' && saved.history?.target) ? saved.tab : 'changes',
     stash: { ...defaultStashUi(), ...saved.stash },
+    history: { ...defaultHistoryUi(), ...saved.history },
     log: { ...logDefaults, ...saved.log, filter: { ...logDefaults.filter, ...saved.log?.filter } },
   };
 
@@ -69,6 +73,7 @@ export function startPanel(): void {
   <button class="tab" id="tabChanges" data-tab="changes" role="tab">Local Changes</button>
   <button class="tab" id="tabStash" data-tab="stash" role="tab">Stash</button>
   <button class="tab" id="tabLog" data-tab="log" role="tab">Log</button>
+  <button class="tab" id="tabHistory" data-tab="history" role="tab" hidden><span id="tabHistoryLabel"></span><span class="tab-close codicon codicon-close" id="tabHistoryClose" title="Close"></span></button>
 </div>
 <div class="tab-body">
 <div class="layout" id="layout">
@@ -117,6 +122,7 @@ export function startPanel(): void {
 </div>
 <div class="log-host" id="stashHost" hidden></div>
 <div class="log-host" id="logHost" hidden></div>
+<div class="log-host" id="historyHost" hidden></div>
 </div>
 </div>
 <style id="iconCss"></style>`;
@@ -299,12 +305,24 @@ export function startPanel(): void {
 
   let logView: LogView | null = null;
   let stashView: StashView | null = null;
+  let historyView: HistoryView | null = null;
   let palette: SyntaxPalette | null = null;
 
+  /** The History tab is there while it shows a file: "History: cameras.py ×". */
+  function syncHistoryTab(): void {
+    const target = ui.history.target;
+    $('tabHistory').hidden = !target;
+    $('tabHistoryLabel').textContent = target ? historyTitle(target) : '';
+    $('tabHistory').title = target?.path ?? '';
+  }
+
   function showTab(tab: Tab, focus = false): void {
+    if (tab === 'history' && !ui.history.target) tab = 'log';
     ui.tab = tab;
     persist();
-    const tabs: Array<[Tab, string, string]> = [['changes', 'tabChanges', 'layout'], ['stash', 'tabStash', 'stashHost'], ['log', 'tabLog', 'logHost']];
+    const tabs: Array<[Tab, string, string]> = [
+      ['changes', 'tabChanges', 'layout'], ['stash', 'tabStash', 'stashHost'], ['log', 'tabLog', 'logHost'], ['history', 'tabHistory', 'historyHost'],
+    ];
     for (const [t, tabId, bodyId] of tabs) {
       $(bodyId).hidden = t !== tab;
       $(tabId).classList.toggle('on', t === tab);
@@ -321,10 +339,29 @@ export function startPanel(): void {
       }
       stashView.show();
       if (focus) stashView.focus();
+    } else if (tab === 'history') {
+      if (!historyView) {
+        historyView = new HistoryView($('historyHost'), ui.history, persist);
+        if (palette) historyView.setPalette(palette);
+      }
+      historyView.open(ui.history.target!);
+      if (focus) historyView.focus();
     } else if (focus) {
       tree.focus();
     }
   }
+
+  $('tabHistory').addEventListener('click', (e) => {
+    if ((e.target as HTMLElement).closest('#tabHistoryClose')) {
+      // × closes the History tab, as in JetBrains; the Log takes its place.
+      ui.history.target = undefined;
+      syncHistoryTab();
+      if (ui.tab === 'history') showTab('log', true);
+      else persist();
+      return;
+    }
+    showTab('history', true);
+  });
 
   $('tabChanges').addEventListener('click', () => showTab('changes', true));
   $('tabLog').addEventListener('click', () => showTab('log', true));
@@ -417,18 +454,30 @@ export function startPanel(): void {
       stashView?.onMessage(m);
       return;
     }
+    if (m.type === 'fileHistoryShow') {
+      ui.history.target = m.target;
+      syncHistoryTab();
+      showTab('history', true);
+      return;
+    }
+    if (m.type.startsWith('fileHistory')) {
+      historyView?.onMessage(m);
+      return;
+    }
     switch (m.type) {
       case 'state':
         onState(m);
         break;
       case 'diff':
         if (m.pane === 'stash') stashView?.onDiff(m);
+        else if (m.pane === 'history') historyView?.onDiff(m);
         else diff.onDiff(m);
         break;
       case 'palette':
         palette = m.palette;
         diff.setPalette(m.palette);
         stashView?.setPalette(m.palette);
+        historyView?.setPalette(m.palette);
         break;
       case 'config':
         if (m.nonModalCommit !== nonModal) {
@@ -490,5 +539,6 @@ export function startPanel(): void {
   renderAmend();
   diff.showEmpty('');
   post({ type: 'ready' });
+  syncHistoryTab();
   showTab(ui.tab);
 }
