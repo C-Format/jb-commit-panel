@@ -120,7 +120,21 @@ async function main() {
   // CSS variables the way VS Code exposes theme colors to webviews.
   const themeFile = path.join(os.homedir(), '.vscode/extensions/drformat.pycharm-dark-theme-0.0.4/themes/pycharm-dark-theme.json');
   const theme = fs.existsSync(themeFile) ? parse(fs.readFileSync(themeFile, 'utf8'), [], { allowTrailingComma: true }) : { colors: {} };
-  const vars = Object.entries<string>(theme.colors ?? {})
+  // Colors the theme leaves to VS Code: its dark defaults, as a real webview gets them.
+  const darkDefaults: Record<string, string> = {
+    'foreground': '#cccccc', 'descriptionForeground': '#ccccccb3', 'errorForeground': '#f48771', 'icon.foreground': '#c5c5c5',
+    'textLink.foreground': '#3794ff', 'textLink.activeForeground': '#3794ff', 'focusBorder': '#007fd4', 'sash.hoverBorder': '#007fd4',
+    'button.secondaryBackground': '#3a3d41', 'button.secondaryForeground': '#cccccc', 'button.secondaryHoverBackground': '#45494e',
+    'button.separator': '#ffffff66', 'checkbox.background': '#3c3c3c', 'checkbox.border': '#6b6b6b',
+    'charts.green': '#89d185', 'charts.purple': '#b180d7', 'charts.yellow': '#cca700',
+    'editorWarning.foreground': '#cca700', 'notificationsWarningIcon.foreground': '#cca700', 'input.placeholderForeground': '#a6a6a6',
+    'inputOption.activeBackground': '#007fd466', 'inputOption.activeBorder': '#007acc', 'inputOption.activeForeground': '#ffffff',
+    'menu.selectionBackground': '#04395e', 'menu.selectionForeground': '#ffffff',
+    'toolbar.hoverBackground': '#5a5d5e50', 'toolbar.activeBackground': '#63666750',
+    'scmGraph.foreground1': '#ffb000', 'scmGraph.foreground2': '#dc267f', 'scmGraph.foreground3': '#994f00',
+    'scmGraph.foreground4': '#40b0a6', 'scmGraph.foreground5': '#b66dff',
+  };
+  const vars = Object.entries<string>({ ...darkDefaults, ...theme.colors })
     .map(([k, v]) => `--vscode-${k.replace(/\./g, '-')}: ${v};`).join('\n');
 
   // A history with an unmerged branch, a merged one, a tag and remote branches.
@@ -198,7 +212,7 @@ async function main() {
   }));
 
   interface PageOptions {
-    view?: 'panel' | 'dialog' | 'diff' | 'push' | 'message' | 'rebase';
+    view?: 'panel' | 'dialog' | 'diff' | 'push' | 'message' | 'rebase' | 'conflicts';
     /** Panel: fields of the state message to change. */
     state?: object;
     /** Panel: JetBrains' non-modal commit interface (form and checkboxes in the panel). */
@@ -357,6 +371,21 @@ ${o.script ? `window.addEventListener('load', () => setTimeout(() => { ${o.scrip
       fixup: { kind: 'fixup', hash: commits[2].hash, subject: commits[2].subject },
     },
     script: `document.getElementById('commitMore').click();`,
+  });
+  // Conflicts dialog of a merge: both sides changed, one side deleted, a binary file, added on both sides.
+  const conflictRows = ([
+    ['backend/api/cameras.py', 'modified', 'modified'],
+    ['backend/settings.py', 'deleted', 'modified', 'Deleted on one side: accept the side you want'],
+    ['docs/logo.png', 'modified', 'modified', 'A binary file: accept the side you want'],
+    ['packaging/plan.py', 'added', 'added'],
+    ['README.md', 'modified', 'deleted', 'Deleted on one side: accept the side you want'],
+  ] as const).map(([p, yours, theirs, noMerge]) => ({ path: p, icon: icons.resolve(p, toUri), yours, theirs, noMerge }));
+  page('conflicts', {
+    view: 'conflicts',
+    init: {
+      type: 'conflictsInit', description: 'Merging feature/log into master', yours: 'Yours (master)', theirs: 'Theirs (feature/log)',
+      files: conflictRows, iconCss: icons.css(conflictRows.map((r) => r.icon), toUri),
+    },
   });
   console.log(JSON.stringify({ outDir, palette, sampleIcon: files[2].icon, folder }, null, 1));
 }

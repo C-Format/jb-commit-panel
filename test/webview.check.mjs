@@ -997,27 +997,37 @@ try {
     const bar = document.getElementById('opBar');
     const visible = (b) => !b.hidden;
     const buttons = () => [...bar.querySelectorAll('[data-op]')].filter(visible).map((b) => b.dataset.op);
-    const rebase = { hidden: bar.hidden, what: bar.querySelector('.op-what').textContent, hint: bar.querySelector('.op-hint').textContent, buttons: buttons() };
+    const continueClass = () => bar.querySelector('[data-op="continue"]').className;
+    const rebase = { hidden: bar.hidden, what: bar.querySelector('.op-what').textContent, hint: bar.querySelector('.op-hint').textContent, buttons: buttons(), continueClass: continueClass() };
+    bar.querySelector('[data-op="resolve"]').click();
     bar.querySelector('[data-op="continue"]').click();
     bar.querySelector('[data-op="skip"]').click();
     bar.querySelector('[data-op="abort"]').click();
     reply({ ...STATE, operation: { kind: 'merge', branch: 'master', target: 'feature/log' } });
     await wait(30);
     const merge = { what: bar.querySelector('.op-what').textContent, hint: bar.querySelector('.op-hint').textContent, buttons: buttons() };
+    // "Merge Conflicts N files Resolve": the link opens the Conflicts dialog, as in JetBrains.
+    const link = document.querySelector('#tree .row.group .group-link');
+    const linkText = link?.textContent;
+    link?.click();
     reply({ ...STATE, files: STATE.files.filter((f) => f.kind !== 'conflict'), operation: { kind: 'cherry-pick', target: 'a1b2c3d4', subject: 'fix' } });
     await wait(30);
-    const pick = { what: bar.querySelector('.op-what').textContent, hint: bar.querySelector('.op-hint').textContent, buttons: buttons() };
+    const pick = { what: bar.querySelector('.op-what').textContent, hint: bar.querySelector('.op-hint').textContent, buttons: buttons(), continueClass: continueClass() };
+    const linkAfter = !!document.querySelector('#tree .group-link');
     reply({ ...STATE, operation: null });
     await wait(30);
-    return { rebase, merge, pick, sent: sent('operation').map((m) => m.action), hiddenAfter: bar.hidden };
+    return { rebase, merge, pick, sent: sent('operation').map((m) => m.action), resolves: sent('resolveConflicts').length, linkText, linkAfter, hiddenAfter: bar.hidden };
   })()`);
-  check('operation bar: a stopped rebase with its progress and what to do', !r.rebase.hidden && r.rebase.what === 'Rebasing feature/log onto master (2/5)'
-    && r.rebase.hint === 'resolve the conflicts, then Continue' && r.rebase.buttons.join() === 'continue,skip,abort', r.rebase);
+  check('operation bar: a stopped rebase with its progress and what to do, Resolve… first while there are conflicts', !r.rebase.hidden
+    && r.rebase.what === 'Rebasing feature/log onto master (2/5)' && r.rebase.hint === 'resolve the conflicts, then Continue'
+    && r.rebase.buttons.join() === 'resolve,continue,skip,abort' && r.rebase.continueClass === 'btn secondary', r.rebase);
   check('operation bar: the buttons ask the extension', r.sent.join() === 'continue,skip,abort', r.sent);
-  check('operation bar: a merge is finished by a commit (only Abort)', r.merge.what === 'Merging feature/log into master'
-    && r.merge.hint === 'resolve the conflicts and commit' && r.merge.buttons.join() === 'abort', r.merge);
-  check('operation bar: cherry-pick without conflicts left: Continue, Abort', r.pick.what === 'Cherry-picking a1b2c3d4 fix'
-    && r.pick.hint === 'Continue when ready' && r.pick.buttons.join() === 'continue,abort', r.pick);
+  check('operation bar: a merge is finished by a commit (Resolve… and Abort)', r.merge.what === 'Merging feature/log into master'
+    && r.merge.hint === 'resolve the conflicts and commit' && r.merge.buttons.join() === 'resolve,abort', r.merge);
+  check('operation bar: cherry-pick without conflicts left: Continue (the main button), Abort', r.pick.what === 'Cherry-picking a1b2c3d4 fix'
+    && r.pick.hint === 'Continue when ready' && r.pick.buttons.join() === 'continue,abort' && r.pick.continueClass === 'btn primary', r.pick);
+  check('Resolve… of the bar and the "Resolve" link of the Merge Conflicts group open the Conflicts dialog', r.resolves === 2
+    && r.linkText === 'Resolve' && !r.linkAfter, r);
   check('operation bar: gone when nothing is in progress', r.hiddenAfter, r.hiddenAfter);
 
   // ------------------------------------------------------------ Edit Commit Message dialog
@@ -1179,6 +1189,69 @@ try {
   check('fixup dialog: Commit in the ∨ menu just commits', r.plain?.rebase === false && r.plain.push === false && r.commits === 4, r.plain);
   check('fixup dialog: a normal Commit… afterwards gets its draft, Commit and Commit and Push… back', r.back.message === 'the draft of a normal commit'
     && r.back.button === 'Commit' && r.back.alt.startsWith('Commit and Push…') && !r.back.amendDisabled, r.back);
+
+  // ------------------------------------------------------------ Conflicts dialog
+  await open('conflicts', 800, 460);
+  await evaluate(helpers);
+  r = await evaluate(`(async () => {
+    await wait(150);
+    const list = document.getElementById('cfList');
+    const rows = () => [...list.querySelectorAll('.cf-row')];
+    const row = (p) => rows().find((e) => e.dataset.path === p);
+    const down = (p, init = {}) => row(p).dispatchEvent(new MouseEvent('mousedown', { bubbles: true, ...init }));
+    const selected = () => rows().filter((e) => e.classList.contains('selected')).map((e) => e.dataset.path);
+    const disabled = (id) => document.getElementById(id).disabled;
+    const first = {
+      desc: document.getElementById('cfDesc').textContent,
+      heads: [...document.querySelectorAll('.cf-head .cf-side')].map((e) => e.textContent),
+      rows: rows().map((e) => [...e.querySelectorAll('.name, .cf-side')].map((x) => x.textContent).join('|')),
+      selected: selected(), merge: !disabled('cfMerge'), focused: document.activeElement === list,
+    };
+    down('backend/settings.py');
+    const deleted = { merge: !disabled('cfMerge'), status: document.getElementById('cfStatus').textContent };
+    key(list, { key: 'Enter' });
+    const enterOnDeleted = sent('conflictsMerge').length;
+    down('packaging/plan.py', { shiftKey: true });
+    const range = { selected: selected(), merge: !disabled('cfMerge'), accept: !disabled('cfYours') && !disabled('cfTheirs') };
+    document.getElementById('cfTheirs').click();
+    const accepted = sent('conflictsAccept').at(-1);
+    const busy = disabled('cfYours') && disabled('cfTheirs') && disabled('cfMerge');
+    document.getElementById('cfYours').click();
+    const whileBusy = sent('conflictsAccept').length;
+    // The extension resolved them: the file that took the place of the focused one gets selected.
+    const left = INIT.files.filter((f) => !accepted.paths.includes(f.path));
+    reply({ ...INIT, files: left });
+    await wait(30);
+    const after = { rows: rows().map((e) => e.dataset.path), selected: selected(), accept: !disabled('cfYours') };
+    key(list, { key: 'ArrowUp' });
+    key(list, { key: 'Enter' });
+    const merged = sent('conflictsMerge').at(-1);
+    reply({ ...INIT, files: left });
+    await wait(30);
+    key(list, { key: 'a', code: 'KeyA', metaKey: true });
+    document.getElementById('cfYours').click();
+    const all = sent('conflictsAccept').at(-1);
+    reply({ ...INIT, files: left, select: ['README.md'] });
+    await wait(30);
+    const asked = selected();
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    return { first, deleted, enterOnDeleted, range, accepted, busy, whileBusy, after, merged, all, asked, cancel: sent('cancel').length };
+  })()`);
+  check('conflicts dialog: what stopped, "Yours (branch)" / "Theirs (branch)" and what each side did', r.first.desc === 'Merging feature/log into master'
+    && r.first.heads.join() === 'Yours (master),Theirs (feature/log)'
+    && r.first.rows.join(';') === 'cameras.py|Modified|Modified;settings.py|Deleted|Modified;logo.png|Modified|Modified;plan.py|Added|Added;README.md|Modified|Deleted', r.first);
+  check('conflicts dialog: the first file selected, Merge… for it, the list focused', r.first.selected.join() === 'backend/api/cameras.py' && r.first.merge && r.first.focused, r.first);
+  check('conflicts dialog: no Merge… for a file deleted on one side (and why), Enter does nothing', !r.deleted.merge
+    && r.deleted.status === 'Deleted on one side: accept the side you want' && r.enterOnDeleted === 0, r.deleted);
+  check('conflicts dialog: Shift-click selects a range; Accept for all of them, Merge… only one at a time', r.range.selected.length === 3 && !r.range.merge && r.range.accept, r.range);
+  check('conflicts dialog: Accept Theirs sends the selected files, then waits for the extension',
+    JSON.stringify(r.accepted) === JSON.stringify({ type: 'conflictsAccept', paths: ['backend/settings.py', 'docs/logo.png', 'packaging/plan.py'], side: 'theirs' })
+    && r.busy && r.whileBusy === 1, [r.accepted, r.busy, r.whileBusy]);
+  check('conflicts dialog: resolved files go, the next one gets selected', r.after.rows.join() === 'backend/api/cameras.py,README.md'
+    && r.after.selected.join() === 'README.md' && r.after.accept, r.after);
+  check('conflicts dialog: Enter is Merge… of the focused file', r.merged?.path === 'backend/api/cameras.py', r.merged);
+  check('conflicts dialog: ⌘A and Accept Yours take every file', r.all?.side === 'yours' && r.all.paths.length === 2, r.all);
+  check('conflicts dialog: the extension can ask to select files; Esc closes it', r.asked.join() === 'README.md' && r.cancel === 1, r);
 } catch (e) {
   console.error(e);
   failures++;

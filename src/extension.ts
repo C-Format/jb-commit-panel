@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import { ConflictsDialog } from './conflicts';
 import { DiffWindow } from './diffWindow';
 import { MessageDialog, RebaseDialog } from './historyDialogs';
 import { commitsOf, type BranchTarget, type CommitTarget } from './logActions';
@@ -44,6 +45,10 @@ export function activate(ctx: vscode.ExtensionContext): void {
       webviewOptions: { retainContextWhenHidden: true },
       supportsMultipleEditorsPerDocument: false,
     }),
+    vscode.window.registerCustomEditorProvider(ConflictsDialog.viewType, view.conflicts.window.provider, {
+      webviewOptions: { retainContextWhenHidden: true },
+      supportsMultipleEditorsPerDocument: false,
+    }),
 
     // Push… (⇧⌘K): the Push Commits dialog of the current branch.
     cmd('jbCommitPanel.push', () => view.pushDialog.show()),
@@ -52,11 +57,16 @@ export function activate(ctx: vscode.ExtensionContext): void {
     cmd('jbCommitPanel.messageDialog.ok', (message: string) => view.messageDialog.answer(message)),
     cmd('jbCommitPanel.commitDialog.commit', (req: { message: string; paths: string[]; rebase?: boolean }) => view.commitOpenDialog(req)),
     cmd('jbCommitPanel.rebaseDialog.start', (steps: RebaseStep[]) => view.rebaseDialog.answer(steps)),
+    cmd('jbCommitPanel.conflictsDialog.accept', (paths: string[], side: 'yours' | 'theirs') => view.conflicts.acceptOpen(paths, side)),
+    cmd('jbCommitPanel.conflictsDialog.merge', (file: string) => view.conflicts.mergeOpen(file)),
 
     // A rebase, merge, cherry-pick or revert that stopped: the bar above Local Changes and the palette.
     cmd('jbCommitPanel.continueOperation', () => view.actions.continueOperation()),
     cmd('jbCommitPanel.skipCommit', () => view.actions.skipCommit()),
     cmd('jbCommitPanel.abortOperation', () => view.actions.abortOperation()),
+    // Conflicts dialog: the palette, and the Merge Conflicts files of Local Changes.
+    cmd('jbCommitPanel.resolveConflicts', () => view.conflicts.show()),
+    cmd('jbCommitPanel.ctx.resolveConflicts', (c: RowContext) => view.conflicts.show(view.filesForContext(c).map((f) => f.path))),
 
     // Context menu of a commit in the Log; with several commits selected, `hashes` has all of them.
     cmd('jbCommitPanel.log.copyHash', (c: CommitTarget) => c?.hash && view.log.handle({ type: 'copy', text: c.hash })),

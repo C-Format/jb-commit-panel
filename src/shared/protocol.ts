@@ -9,7 +9,7 @@ export type GroupId = 'conflicts' | 'changes' | 'unversioned';
  * Which UI a webview hosts: the Git panel, the Commit Changes dialog, the diff window, Push Commits,
  * Edit Commit Message or Interactive Rebase.
  */
-export type ViewKind = 'panel' | 'dialog' | 'diff' | 'push' | 'message' | 'rebase';
+export type ViewKind = 'panel' | 'dialog' | 'diff' | 'push' | 'message' | 'rebase' | 'conflicts';
 
 export type DiffMode = 'split' | 'unified';
 
@@ -199,6 +199,8 @@ export interface OperationState {
   /** Rebase: step `step` of `total`. */
   step?: number;
   total?: number;
+  /** Merge: the message git prepared (MERGE_MSG without its comment lines), for the merge commit. */
+  message?: string;
 }
 
 /** What an interactive rebase does with a commit (git's todo commands). */
@@ -353,7 +355,23 @@ export type ToWebview =
   | { type: 'messageInit'; hint: string; message: string }
   // Interactive Rebase dialog: commits newest first (like the Log), `from` selected at first; `steps`
   // (oldest first) is the plan to start from instead of picking everything, e.g. after autosquash.
-  | { type: 'rebaseInit'; commits: RebaseCommit[]; from: string; steps?: RebaseStep[] };
+  | { type: 'rebaseInit'; commits: RebaseCommit[]; from: string; steps?: RebaseStep[] }
+  // Conflicts dialog: what stopped ("Merging feature into main"), the column titles ("Yours (main)"),
+  // the files left in conflict; `select` asks to select these files.
+  | { type: 'conflictsInit'; description: string; yours: string; theirs: string; files: ConflictRow[]; iconCss: string; select?: string[] };
+
+/** What one side of a conflict did to the file. */
+export type ConflictSide = 'modified' | 'added' | 'deleted';
+
+/** A file of the Conflicts dialog. Yours / theirs as JetBrains has them: yours is your branch (in a rebase, git's "theirs"). */
+export interface ConflictRow {
+  path: string;
+  icon?: IconRef;
+  yours: ConflictSide;
+  theirs: ConflictSide;
+  /** Why Merge… can't take it (deleted on one side, binary); undefined: it can. */
+  noMerge?: string;
+}
 
 export type FromWebview =
   | { type: 'ready' }
@@ -414,4 +432,9 @@ export type FromWebview =
   // Edit Commit Message dialog
   | { type: 'messageOk'; message: string }
   // Interactive Rebase dialog: the todo, oldest commit first.
-  | { type: 'rebaseStart'; steps: RebaseStep[] };
+  | { type: 'rebaseStart'; steps: RebaseStep[] }
+  /** "Resolve" of the Merge Conflicts group and the bar in Local Changes: the Conflicts dialog. */
+  | { type: 'resolveConflicts'; paths?: string[] }
+  // Conflicts dialog
+  | { type: 'conflictsAccept'; paths: string[]; side: 'yours' | 'theirs' }
+  | { type: 'conflictsMerge'; path: string };

@@ -220,15 +220,18 @@ exports.run = async () => {
     git('add', 'h1.txt');
     git('commit', '-q', '-m', 'hist-base change');
     git('checkout', '-q', 'hist');
-    // Not awaited: on the conflict it waits for the notification to be dismissed.
-    void vscode.commands.executeCommand('jbCommitPanel.branch.rebaseOnto', { ref: 'hist-base', branchKind: 'local', current: false });
-    await sleep(2500);
+    await vscode.commands.executeCommand('jbCommitPanel.branch.rebaseOnto', { ref: 'hist-base', branchKind: 'local', current: false });
+    await sleep(1500);
     const conflicted = git('diff', '--name-only', '--diff-filter=U').trim();
     check('Rebase onto a branch stops on the conflict', fs.existsSync(path.join(ws, '.git', 'rebase-merge')) && conflicted === 'h1.txt', conflicted);
+    const conflictsTab = dialogTab('Conflicts');
+    check('…and the Conflicts dialog opens by itself', conflictsTab && (!modal || !conflictsTab.startsWith('1:')), labels());
     fs.writeFileSync(path.join(ws, 'h1.txt'), 'resolved\n');
     await vscode.commands.executeCommand('jbCommitPanel.continueOperation');
-    check('Continue finishes the rebase', !fs.existsSync(path.join(ws, '.git', 'rebase-merge'))
-      && git('rev-parse', 'HEAD~1').trim() === git('rev-parse', 'hist-base').trim() && subjects(1)[0] === 'h1 and h2', [subjects(3)]);
+    await sleep(1500);
+    check('Continue finishes the rebase; the Conflicts dialog goes with the conflicts', !fs.existsSync(path.join(ws, '.git', 'rebase-merge'))
+      && git('rev-parse', 'HEAD~1').trim() === git('rev-parse', 'hist-base').trim() && subjects(1)[0] === 'h1 and h2' && !dialogTab('Conflicts'),
+    [subjects(3), labels()]);
 
     // Several commits selected in the Log: the menu gets their hashes, newest first like the Log.
     ['s1', 's2', 's3'].forEach((n) => commitFile(`${n}.txt`, n));
@@ -280,6 +283,45 @@ exports.run = async () => {
     await pending;
     check('…and the rebase puts the change into the old commit', subjects(2).join() === 'fx other,fx base'
       && git('show', 'HEAD~1:fx1.txt') === 'fx1 fixed\n', subjects(3));
+
+    // Merge into Current with conflicts: the Conflicts dialog by itself; Accept Theirs; Merge… in VS Code's
+    // merge editor, which brings the dialog back when it closes; Accept Yours of the last one closes it.
+    const text = (f) => fs.readFileSync(path.join(ws, f), 'utf8');
+    const unresolved = () => git('diff', '--name-only', '--diff-filter=U').trim().split('\n').filter(Boolean).join();
+    const edit = (f, t) => fs.writeFileSync(path.join(ws, f), t);
+    edit('cf1.txt', 'one\n');
+    edit('cf2.txt', 'two\n');
+    git('add', 'cf1.txt', 'cf2.txt');
+    git('commit', '-q', '-m', 'cf base');
+    git('checkout', '-q', '-b', 'cf-theirs');
+    edit('cf1.txt', 'theirs 1\n');
+    edit('cf2.txt', 'theirs 2\n');
+    git('commit', '-q', '-am', 'cf theirs');
+    git('checkout', '-q', '-');
+    edit('cf1.txt', 'ours 1\n');
+    edit('cf2.txt', 'ours 2\n');
+    git('commit', '-q', '-am', 'cf ours');
+    await vscode.commands.executeCommand('jbCommitPanel.branch.merge', { ref: 'cf-theirs', branchKind: 'local', current: false });
+    await sleep(1500);
+    const mergeConflicts = dialogTab('Conflicts');
+    check('Merge into Current with conflicts opens the Conflicts dialog', mergeConflicts && (!modal || !mergeConflicts.startsWith('1:'))
+      && unresolved() === 'cf1.txt,cf2.txt', [labels(), unresolved()]);
+    await vscode.commands.executeCommand('jbCommitPanel.conflictsDialog.accept', ['cf1.txt'], 'theirs');
+    check('Accept Theirs takes their file and marks it resolved', text('cf1.txt') === 'theirs 1\n' && unresolved() === 'cf2.txt' && !!dialogTab('Conflicts'),
+      [text('cf1.txt'), unresolved(), labels()]);
+    await vscode.commands.executeCommand('jbCommitPanel.conflictsDialog.merge', 'cf2.txt');
+    await sleep(2000);
+    const isMergeTab = (t) => !!t.input && typeof t.input === 'object' && !!t.input.input1 && !!t.input.input2 && t.input.result?.fsPath === path.join(ws, 'cf2.txt');
+    const mergeTabs = () => vscode.window.tabGroups.all.flatMap((g) => g.tabs.filter(isMergeTab));
+    check('Merge… opens the merge editor in place of the dialog', mergeTabs().length === 1 && !dialogTab('Conflicts'), labels());
+    for (const t of mergeTabs()) await vscode.window.tabGroups.close(t);
+    await sleep(2000);
+    check('Closing the merge editor brings the dialog back, the file still in conflict', !!dialogTab('Conflicts') && unresolved() === 'cf2.txt', [labels(), unresolved()]);
+    await vscode.commands.executeCommand('jbCommitPanel.conflictsDialog.accept', ['cf2.txt'], 'yours');
+    await sleep(500);
+    check('Accept Yours of the last file closes the dialog; the merge waits for its commit', text('cf2.txt') === 'ours 2\n' && unresolved() === ''
+      && !dialogTab('Conflicts') && fs.existsSync(path.join(ws, '.git', 'MERGE_HEAD')), [text('cf2.txt'), unresolved(), labels()]);
+    git('commit', '-q', '--no-edit');
   } catch (e) {
     check('no exceptions', false, String(e?.stack ?? e));
   } finally {

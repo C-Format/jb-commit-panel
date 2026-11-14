@@ -20,6 +20,8 @@ export interface StashHost {
   refresh(): Promise<void>;
   showDiff(diff: CommitDiff): Promise<void>;
   showLocalChanges(): Promise<void>;
+  /** The Conflicts dialog after an apply / pop that stopped on conflicts. */
+  resolveConflicts(): Promise<boolean>;
 }
 
 type StashMessage = Extract<FromWebview, { type: `stash${string}` }>;

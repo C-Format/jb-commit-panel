@@ -497,6 +497,7 @@ async function main() {
     }
 
     await severalCommits();
+    await conflictsDialog();
 
     // Parser edge cases.
     assert.deepEqual(parseStatus(''), []);
@@ -644,6 +645,85 @@ async function severalCommits(): Promise<void> {
     // Several commits as one patch file, oldest first.
     const patch = (await git.formatPatch(repo, [k2, k4])).toString();
     assert.ok(patch.indexOf('add new, change mod') < patch.indexOf('add gone') && (patch.match(/^From [0-9a-f]{40} /gm) ?? []).length === 2, patch.slice(0, 200));
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+}
+
+/** Conflicts dialog: what each side of a conflict has, and accepting one side (kept or deleted). */
+async function conflictsDialog(): Promise<void> {
+  const repo = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'jbcp-conflicts-')));
+  try {
+    const c = (...args: string[]) => sh(repo, ...args);
+    /** A git command that stops on conflicts, without its advice in the test output. */
+    const stops = (...args: string[]) => assert.throws(() => execFileSync('git', args, { cwd: repo, stdio: 'pipe' }), args.join(' '));
+    c('init', '-q', '-b', 'main');
+    c('config', 'user.email', 'test@example.com');
+    c('config', 'user.name', 'Test');
+    c('config', 'commit.gpgsign', 'false');
+    const read = (rel: string) => (fs.existsSync(path.join(repo, rel)) ? fs.readFileSync(path.join(repo, rel)) : null);
+    const bin = (n: number) => Buffer.from([0, 1, 2, n, 0, 255]);
+    write(repo, 'both.txt', 'base\n');
+    write(repo, 'del-ours.txt', 'x\n');
+    write(repo, 'del-theirs.txt', 'y\n');
+    fs.writeFileSync(path.join(repo, 'pic.bin'), bin(0));
+    c('add', '-A');
+    c('commit', '-q', '-m', 'base');
+    c('checkout', '-q', '-b', 'other');
+    write(repo, 'both.txt', 'theirs\n');
+    write(repo, 'del-ours.txt', 'x theirs\n');
+    fs.unlinkSync(path.join(repo, 'del-theirs.txt'));
+    fs.writeFileSync(path.join(repo, 'pic.bin'), bin(3));
+    write(repo, 'new.txt', 'theirs new\n');
+    c('add', '-A');
+    c('commit', '-q', '-m', 'theirs');
+    c('checkout', '-q', 'main');
+    write(repo, 'both.txt', 'ours\n');
+    fs.unlinkSync(path.join(repo, 'del-ours.txt'));
+    write(repo, 'del-theirs.txt', 'y ours\n');
+    fs.writeFileSync(path.join(repo, 'pic.bin'), bin(2));
+    write(repo, 'new.txt', 'ours new\n');
+    c('add', '-A');
+    c('commit', '-q', '-m', 'ours');
+    stops('merge', '-q', 'other');
+
+    const files = await git.conflictFiles(repo);
+    const flags = (f: { base: boolean; ours: boolean; theirs: boolean; binary: boolean }) =>
+      `${f.base ? 'B' : '-'}${f.ours ? 'O' : '-'}${f.theirs ? 'T' : '-'}${f.binary ? ' binary' : ''}`;
+    assert.deepEqual(files.map((f) => `${f.path} ${flags(f)}`), [
+      'both.txt BOT', 'del-ours.txt B-T', 'del-theirs.txt BO-', 'new.txt -OT', 'pic.bin BOT binary',
+    ]);
+    const op = await git.operationState(repo, path.join(repo, '.git'));
+    assert.equal(op?.kind, 'merge');
+    assert.equal(op?.message, "Merge branch 'other'", 'the merge message without its "# Conflicts" lines');
+
+    const pick = (...names: string[]) => files.filter((f) => names.includes(f.path));
+    await git.acceptConflicts(repo, pick('both.txt', 'new.txt'), 'theirs');
+    assert.equal(read('both.txt')?.toString(), 'theirs\n');
+    assert.equal(read('new.txt')?.toString(), 'theirs new\n');
+    await git.acceptConflicts(repo, pick('del-ours.txt', 'del-theirs.txt', 'pic.bin'), 'ours');
+    assert.equal(read('del-ours.txt'), null, 'ours deleted it: it goes');
+    assert.equal(read('del-theirs.txt')?.toString(), 'y ours\n', 'ours kept it: it stays');
+    assert.deepEqual(read('pic.bin'), bin(2));
+    assert.deepEqual(await git.conflictFiles(repo), [], 'all resolved');
+    assert.equal((await git.operationState(repo, path.join(repo, '.git')))?.kind, 'merge', 'the merge waits for its commit');
+    c('commit', '-q', '--no-edit');
+
+    // A rebase: git's "theirs" (stage 3) is the commit being rebased, the branch's own change.
+    c('checkout', '-q', '-b', 'feat');
+    write(repo, 'both.txt', 'feat\n');
+    c('commit', '-q', '-a', '-m', 'feat');
+    c('checkout', '-q', 'main');
+    write(repo, 'both.txt', 'main\n');
+    c('commit', '-q', '-a', '-m', 'main');
+    c('checkout', '-q', 'feat');
+    stops('rebase', '-q', 'main');
+    const rebasing = await git.conflictFiles(repo);
+    assert.deepEqual(rebasing.map((f) => `${f.path} ${flags(f)}`), ['both.txt BOT']);
+    await git.acceptConflicts(repo, rebasing, 'theirs');
+    assert.equal(read('both.txt')?.toString(), 'feat\n', 'stage 3 of a rebase: the rebased commit');
+    await git.continueOperation(repo, 'rebase');
+    assert.equal(c('log', '-2', '--format=%s').trim().split('\n').join(), 'feat,main');
   } finally {
     fs.rmSync(repo, { recursive: true, force: true });
   }

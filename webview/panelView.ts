@@ -89,9 +89,12 @@ export function startPanel(): void {
       <div class="repo-bar" id="repoBar" hidden><span class="codicon codicon-repo"></span><select id="repo"></select></div>
       <div class="op-bar" id="opBar" hidden>
         <span class="codicon codicon-warning op-icon"></span><span class="op-text" id="opText"></span>
-        <button class="btn primary" data-op="continue" title="Continue (resolved conflicts are marked resolved)">Continue</button>
-        <button class="btn secondary" data-op="skip" title="Skip Commit: leave out the commit the rebase stopped at">Skip</button>
-        <button class="btn secondary" data-op="abort" title="Abort: back to where it was before">Abort</button>
+        <span class="op-buttons">
+          <button class="btn primary" data-op="resolve" title="Resolve Conflicts…: Accept Yours, Accept Theirs or Merge…">Resolve…</button>
+          <button class="btn primary" data-op="continue" title="Continue (resolved conflicts are marked resolved)">Continue</button>
+          <button class="btn secondary" data-op="skip" title="Skip Commit: leave out the commit the rebase stopped at">Skip</button>
+          <button class="btn secondary" data-op="abort" title="Abort: back to where it was before">Abort</button>
+        </span>
       </div>
       <div class="tree" id="tree" tabindex="0" role="tree" data-vscode-context='{"webviewSection":"tree","preventDefaultContextMenuItems":true}'></div>
       <div class="commit" id="commitForm"${nonModal ? '' : ' hidden'}>
@@ -137,6 +140,7 @@ export function startPanel(): void {
     onRollback: (files) => post({ type: 'rollback', paths: files.map((f) => f.path) }),
     onAddToVcs: (files) => post({ type: 'addToVcs', paths: files.map((f) => f.path) }),
     onDelete: (files) => post({ type: 'deleteFiles', paths: files.map((f) => f.path) }),
+    onResolve: () => post({ type: 'resolveConflicts' }),
   });
 
   const diff = new DiffPane($('diffPane'), {
@@ -275,6 +279,7 @@ export function startPanel(): void {
   $('opBar').addEventListener('click', (e) => {
     const action = (e.target as HTMLElement).closest<HTMLElement>('[data-op]')?.dataset.op;
     if (action === 'continue' || action === 'skip' || action === 'abort') post({ type: 'operation', action });
+    else if (action === 'resolve') post({ type: 'resolveConflicts' });
   });
 
   $<HTMLSelectElement>('repo').addEventListener('change', (e) => {
@@ -362,7 +367,10 @@ export function startPanel(): void {
     $('opText').title = `${what}: ${hint}`;
     for (const b of $('opBar').querySelectorAll<HTMLButtonElement>('[data-op]')) {
       const action = b.dataset.op;
-      b.hidden = action === 'skip' ? op.kind !== 'rebase' : action === 'continue' ? op.kind === 'merge' : false;
+      b.hidden = action === 'skip' ? op.kind !== 'rebase' : action === 'continue' ? op.kind === 'merge'
+        : action === 'resolve' ? !conflicts : false;
+      // While there are conflicts, Resolve… is the main button; then Continue.
+      if (action === 'continue') b.className = `btn ${conflicts ? 'secondary' : 'primary'}`;
     }
   }
 

@@ -2,7 +2,7 @@
   "name": "jb-commit-panel",
   "displayName": "JB Commit Panel",
   "description": "JetBrains-style Git tool window: Local Changes with the diff in the panel, Commit Changes and Push Commits dialogs, Stash, and a Log with the commit graph, branches and filters.",
-  "version": "0.15.0",
+  "version": "0.16.0",
   "publisher": "DrFormat",
   "license": "MIT",
   "icon": "resources/icon.png",
@@ -80,6 +80,12 @@
         "displayName": "Interactive Rebase",
         "selector": [{ "filenamePattern": "*.jbcp-rebase-dialog" }],
         "priority": "option"
+      },
+      {
+        "viewType": "jbCommitPanel.conflictsDialog",
+        "displayName": "Conflicts",
+        "selector": [{ "filenamePattern": "*.jbcp-conflicts-dialog" }],
+        "priority": "option"
       }
     ],
     "configuration": {
@@ -115,6 +121,8 @@
       { "command": "jbCommitPanel.log.showDiff", "title": "Show Diff" },
       { "command": "jbCommitPanel.log.compareLocal", "title": "Compare with Local" },
       { "command": "jbCommitPanel.log.compareVersions", "title": "Compare Versions" },
+      { "command": "jbCommitPanel.resolveConflicts", "title": "Resolve Conflicts…", "category": "JB Commit Panel" },
+      { "command": "jbCommitPanel.ctx.resolveConflicts", "title": "Resolve Conflicts…" },
       { "command": "jbCommitPanel.ctx.addToGitignore", "title": "Add to .gitignore" },
       { "command": "jbCommitPanel.ctx.delete", "title": "Delete…" },
       { "command": "jbCommitPanel.log.createPatch", "title": "Create Patch…" },
@@ -218,13 +226,15 @@
         { "command": "jbCommitPanel.log.fixup", "when": "false" },
         { "command": "jbCommitPanel.log.squashInto", "when": "false" },
         { "command": "jbCommitPanel.log.pushUpTo", "when": "false" },
-        { "command": "jbCommitPanel.log.compareVersions", "when": "false" }
+        { "command": "jbCommitPanel.log.compareVersions", "when": "false" },
+        { "command": "jbCommitPanel.ctx.resolveConflicts", "when": "false" }
       ],
       "view/title": [
         { "command": "jbCommitPanel.refresh", "when": "view == jbCommitPanel.localChanges", "group": "navigation" },
         { "command": "jbCommitPanel.openSettings", "when": "view == jbCommitPanel.localChanges", "group": "settings" }
       ],
       "webview/context": [
+        { "command": "jbCommitPanel.ctx.resolveConflicts", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection =~ /^(file|node)$/ && group == 'conflicts'", "group": "1_vcs@0" },
         { "command": "jbCommitPanel.ctx.commitFile", "when": "webviewId == 'jbCommitPanel.localChanges' && (webviewSection == 'file' || nodeKind == 'group') && !multi", "group": "1_vcs@1" },
         { "command": "jbCommitPanel.ctx.commitFiles", "when": "webviewId == 'jbCommitPanel.localChanges' && ((webviewSection == 'file' || nodeKind == 'group') && multi || nodeKind == 'dir' && selection)", "group": "1_vcs@1" },
         { "command": "jbCommitPanel.ctx.commitDirectory", "when": "webviewId == 'jbCommitPanel.localChanges' && nodeKind == 'dir' && !selection", "group": "1_vcs@1" },

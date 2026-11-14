@@ -67,9 +67,15 @@ Prefer the commit form inside the panel? Turn on **Use non-modal commit interfac
 
 Anything that rewrites history or deletes data asks first. Editing commits that are already pushed warns that the branch will need a force push. The log refreshes by itself when branches, tags or HEAD move.
 
+## Conflicts
+
+When a merge, rebase, cherry-pick, revert or stash stops on conflicts, the **Conflicts** dialog opens, as in JetBrains IDEs. It lists the files in conflict and what each side did to them: **Yours** is your branch, **Theirs** is what comes in (in a rebase, Yours is the branch being rebased). **Accept Yours** or **Accept Theirs** takes one side for the selected files, even several at once; a side that deleted the file deletes it. **Merge…** (Enter, double-click) opens VS Code's three-way merge editor for the file; when you close it, the dialog comes back with what is left. When nothing is left in conflict, the dialog closes and offers to **Continue** the rebase (cherry-pick, revert) or to **Commit…** the merge, with the message git prepared.
+
+The dialog opens again from **Resolve** next to Merge Conflicts in Local Changes, **Resolve…** in the bar above them, **Resolve Conflicts…** in the context menu of a conflicted file, and in the command palette.
+
 ## Rebase, merge and cherry-pick that stop
 
-When a rebase, merge, cherry-pick or revert stops on conflicts, a bar above Local Changes says so ("Rebasing feature onto main (2/5)") and what to do next. Resolve the conflicts, then press **Continue** (the resolved files are marked resolved for you), or **Skip** the commit (rebase), or **Abort**. A merge is finished by committing. The bar also appears when the operation was started outside VS Code, and the same actions are in the command palette.
+When a rebase, merge, cherry-pick or revert stops, a bar above Local Changes says so ("Rebasing feature onto main (2/5)") and what to do next: resolve the conflicts (**Resolve…**), then press **Continue** (the resolved files are marked resolved for you), or **Skip** the commit (rebase), or **Abort**. A merge is finished by committing. The bar also appears when the operation was started outside VS Code, and the same actions are in the command palette.
 
 ## Keyboard
 
@@ -107,6 +113,9 @@ On Windows and Linux use Ctrl instead of ⌘ and Alt instead of ⌥.
 | Interactive Rebase | P, R, S, F, D (Delete) | Pick, Reword, Squash, Fixup, Drop |
 | Interactive Rebase | ⌥↑ ⌥↓ | Move the selected commits |
 | Interactive Rebase | ⌘Enter, Esc | Start Rebasing, Cancel |
+| Conflicts | Enter, double-click | Merge… the focused file |
+| Conflicts | Shift+↑ ↓, Shift-click, ⌘-click, ⌘A | Select several files to accept |
+| Conflicts | Esc | Close |
 
 ## Requirements
 

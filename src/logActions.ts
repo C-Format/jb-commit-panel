@@ -48,8 +48,10 @@ export interface ActionsHost {
   refresh(): Promise<void>;
   /** Undo Commit puts the message back into the commit message field. */
   setDraftMessage(message: string): Promise<void>;
-  /** Shows the Local Changes tab (conflicts to resolve). */
+  /** Shows the Local Changes tab. */
   showLocalChanges(): Promise<void>;
+  /** The Conflicts dialog (Accept Yours / Theirs, Merge…); false when there are none to show. */
+  resolveConflicts(): Promise<boolean>;
   /** The Edit Commit Message dialog (or Squash Commits): the new message, or undefined when cancelled. */
   editMessage(hint: string, message: string, title?: string): Promise<string | undefined>;
   /**
@@ -645,12 +647,12 @@ async function confirmRewrite(pushed: number, doing: string): Promise<boolean> {
 }
 
 /**
- * Runs a git operation with progress in the status bar. Conflicts point to Local Changes and say how
- * to finish (commit, or Continue in the bar there); other errors show git's text. The changes list
- * refreshes either way.
+ * Runs a git operation with progress in the status bar. Conflicts open the Conflicts dialog, as in
+ * JetBrains; a rebase that stopped otherwise says how to go on; other errors show git's text. The
+ * changes list refreshes either way.
  */
 export async function runGitAction(
-  host: Pick<ActionsHost, 'git' | 'root' | 'refresh' | 'showLocalChanges'>,
+  host: Pick<ActionsHost, 'git' | 'root' | 'refresh' | 'showLocalChanges' | 'resolveConflicts'>,
   title: string,
   fn: (root: string, git: Git) => Promise<void>,
   done: string,
@@ -659,6 +661,8 @@ export async function runGitAction(
   if (!root) return false;
   const git = host.git();
   const what = title.replace(/…$/, '');
+  /** Stopped on conflicts: what to say if the Conflicts dialog can't show them. */
+  let conflicted: string | undefined;
   try {
     await vscode.window.withProgress({ location: vscode.ProgressLocation.Window, title }, () => fn(root, git));
     vscode.window.setStatusBarMessage(`$(check) ${done}`, 4000);
@@ -666,18 +670,15 @@ export async function runGitAction(
   } catch (e) {
     const conflicts = await git.conflicts(root).catch(() => []);
     const op = await git.gitDir(root).then((d) => git.operationState(root, d)).catch(() => null);
-    let message: string | undefined;
     if (conflicts.length) {
       const files = `${conflicts.length} file${conflicts.length === 1 ? '' : 's'}`;
-      message = !op || op.kind === 'merge'
+      conflicted = !op || op.kind === 'merge'
         ? `${what} stopped: conflicts in ${files}. Resolve them in Local Changes (Merge Conflicts) and commit.`
         : `${what} stopped: conflicts in ${files}. Resolve them in Local Changes, then Continue in the bar above the changes.`;
     } else if (op?.kind === 'rebase') {
       // Stopped without conflicts: a commit became empty, a message hook refused, …
-      message = `${what} stopped: ${firstLine(errorText(e))} Continue, skip the commit or abort in the bar above Local Changes.`;
-    }
-    if (message) {
-      const answer = await vscode.window.showWarningMessage(message, 'Show Local Changes');
+      const answer = await vscode.window.showWarningMessage(
+        `${what} stopped: ${firstLine(errorText(e))} Continue, skip the commit or abort in the bar above Local Changes.`, 'Show Local Changes');
       if (answer === 'Show Local Changes') await host.showLocalChanges();
     } else {
       void vscode.window.showErrorMessage(`${what} failed: ${errorText(e)}`);
@@ -685,5 +686,11 @@ export async function runGitAction(
     return false;
   } finally {
     await host.refresh();
+    // Like JetBrains: the Conflicts dialog right away. Only once the refresh after the operation is
+    // done: a modal webview opened while VS Code is still busy with it sometimes ignores the mouse.
+    if (conflicted && !(await host.resolveConflicts().catch(() => false))) {
+      const answer = await vscode.window.showWarningMessage(conflicted, 'Show Local Changes');
+      if (answer === 'Show Local Changes') await host.showLocalChanges();
+    }
   }
 }

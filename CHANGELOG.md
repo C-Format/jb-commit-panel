@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.16.0
+
+- **Conflicts** dialog, as in JetBrains IDEs: it opens by itself when a merge, rebase, cherry-pick, revert or stash stops on conflicts. Each file shows what Yours and Theirs did to it; **Accept Yours** / **Accept Theirs** take one side (several files at once), **Merge…** opens VS Code's three-way merge editor and comes back when it closes. When nothing is left in conflict it offers to Continue the rebase (cherry-pick, revert) or to Commit… the merge.
+- **Resolve** next to Merge Conflicts in Local Changes, **Resolve…** in the bar of a stopped operation, **Resolve Conflicts…** in the context menu and the command palette.
+- A merge commit starts from the message git prepared ("Merge branch …").
+
 ## 0.15.0
 
 - Log: **Compare Versions** for two selected commits opens the diff window with the changes from the lower one to the upper one. They can be on different branches.

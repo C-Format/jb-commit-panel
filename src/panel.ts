@@ -3,6 +3,7 @@
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
+import { ConflictsDialog } from './conflicts';
 import { filesWithConflictMarkers, Git, isInSequencerState, type OperationState } from './git';
 import { getGitApi, type GitAPI } from './gitApi';
 import { DiffWindow } from './diffWindow';
@@ -161,6 +162,8 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
   /** Edit Commit Message and Interactive Rebase dialogs of the Log. */
   readonly messageDialog: MessageDialog;
   readonly rebaseDialog: RebaseDialog;
+  /** Conflicts dialog: Accept Yours / Theirs, Merge…. */
+  readonly conflicts: ConflictsDialog;
 
   constructor(private readonly ctx: vscode.ExtensionContext) {
     this.dialogSize = new ModalSize(ctx.globalState, DIALOG_SIZE_KEY, DEFAULT_DIALOG_SIZE);
@@ -171,6 +174,24 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
     };
     this.messageDialog = new MessageDialog(dialogHost);
     this.rebaseDialog = new RebaseDialog(dialogHost);
+    this.conflicts = new ConflictsDialog({
+      git: () => this.git,
+      root: () => this.root,
+      icons: this.icons,
+      globalState: ctx.globalState,
+      webviewOptions: () => this.webviewOptions(),
+      html: (webview) => this.html(webview, 'conflicts'),
+      refresh: () => this.refresh(),
+      closeOtherModals: () => {
+        if (this.dialog?.modal) this.dialog.panel.dispose();
+        this.diffWindow.closeModal();
+        this.pushDialog.closeModal();
+        this.messageDialog.window.closeModal();
+        this.rebaseDialog.window.closeModal();
+      },
+      continueOperation: () => this.actions.continueOperation(),
+      commitMerge: () => this.commitCommand(),
+    });
     this.diffWindow = new DiffWindow({
       git: () => this.git,
       root: () => this.root,
@@ -198,6 +219,7 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
       refresh: () => this.refresh(),
       setDraftMessage: (message) => this.setDraftMessage(message),
       showLocalChanges: () => this.showTab('changes'),
+      resolveConflicts: () => this.conflicts.show(),
       editMessage: (hint, message, title = 'Edit Commit Message') => this.messageDialog.ask(title, { hint, message }),
       chooseRebase: (title, range, from, plan) => this.rebaseDialog.ask(title, { commits: RebaseDialog.commits(range), from, steps: plan }),
     });
@@ -213,6 +235,7 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
       refresh: () => this.refresh(),
       showDiff: (diff) => this.diffWindow.show(diff),
       showLocalChanges: () => this.showTab('changes'),
+      resolveConflicts: () => this.conflicts.show(),
     });
     this.pushDialog = new PushDialog({
       git: () => this.git,
@@ -226,11 +249,13 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
       openFile: (relPath) => this.openFile(relPath),
       refresh: () => this.refresh(),
       showLocalChanges: () => this.showTab('changes'),
+      resolveConflicts: () => this.conflicts.show(),
       closeOtherModals: () => {
         if (this.dialog?.modal) this.dialog.panel.dispose();
         this.diffWindow.closeModal();
         this.messageDialog.window.closeModal();
         this.rebaseDialog.window.closeModal();
+        this.conflicts.window.closeModal();
       },
     });
     this.initialized = this.init();
@@ -375,6 +400,9 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
         case 'selectRepo':
           await this.setRoot(m.root, true);
           await this.refresh();
+          break;
+        case 'resolveConflicts':
+          await this.conflicts.show(m.paths);
           break;
         case 'requestDiff':
           client.lastDiff = { path: m.path, requestId: m.requestId };
@@ -529,6 +557,7 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
       this.postState();
       void this.log.checkRefs();
       void this.stash.checkChanged();
+      void this.conflicts.refreshed();
     } finally {
       this.refreshing = false;
       if (this.refreshQueued) {
@@ -911,6 +940,7 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
     }
     this.dialogRequest = { included, push, fixup };
     this.pushDialog.closeModal(); // one modal window at a time
+    this.conflicts.window.closeModal();
     if (await this.openDialogEditor(true)) return;
     this.dialogRequest = undefined;
 
@@ -982,7 +1012,9 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
       type: 'dialogInit',
       included: dialog.included,
       push: dialog.push,
-      message: fixup ? autosquashMessage(fixup.kind, fixup.subject) : draft.message,
+      // A merge commit starts from the message git prepared ("Merge branch …"), as in JetBrains.
+      message: fixup ? autosquashMessage(fixup.kind, fixup.subject)
+        : draft.message || (this.operation?.kind === 'merge' ? this.operation.message ?? '' : ''),
       author: draft.author,
       prefs: this.ctx.globalState.get<DialogPrefs>(DIALOG_PREFS_KEY) ?? {},
       fixup,
@@ -1242,6 +1274,7 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
     this.diffWindow.dispose();
     this.pushDialog.dispose();
     this.messageDialog.dispose();
+    this.conflicts.dispose();
     this.rebaseDialog.dispose();
     for (const d of [...this.repoDisposables, ...this.disposables]) d.dispose();
   }

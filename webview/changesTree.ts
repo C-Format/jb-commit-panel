@@ -34,6 +34,8 @@ export interface TreeHost {
   onAddToVcs(files: FileEntry[]): void;
   /** Delete key: delete the selected files (asks first). */
   onDelete?(files: FileEntry[]): void;
+  /** "Resolve" on the Merge Conflicts group, as in JetBrains: the Conflicts dialog (Local Changes only). */
+  onResolve?(): void;
 }
 
 const NO_MENU = JSON.stringify({ preventDefaultContextMenuItems: true });
@@ -64,6 +66,7 @@ export class ChangesTree {
       const action = target.closest('[data-action]')?.getAttribute('data-action');
       if (action === 'toggle') this.toggleInclusion(row);
       else if (action === 'twisty') this.toggleExpanded(row);
+      else if (action === 'resolve') this.host.onResolve?.();
       else if (e.shiftKey) this.selectRange(row.key, primaryMod(e));
       else if (primaryMod(e)) this.toggleSelected(row.key);
       else this.select(row.key);
@@ -277,9 +280,11 @@ export class ChangesTree {
       preventDefaultContextMenuItems: true,
     });
     const check = checks ? `<span class="check ${this.checkState(r.files)}" data-action="toggle"></span>` : '';
+    const resolve = r.kind === 'group' && r.group === 'conflicts' && this.host.onResolve
+      ? '<a class="group-link" data-action="resolve" title="Resolve Conflicts…">Resolve</a>' : '';
     return `<div class="row ${r.kind}${sel}" data-key="${attr(r.key)}" style="--depth:${r.depth}" data-vscode-context="${attr(ctx)}" role="treeitem" aria-expanded="${r.expanded}">`
       + `<span class="twisty codicon codicon-chevron-${r.expanded ? 'down' : 'right'}" data-action="twisty"></span>`
-      + `${check}${folder}${name}<span class="hint">${count}</span></div>`;
+      + `${check}${folder}${name}<span class="hint">${count}</span>${resolve}</div>`;
   }
 
   private updateSelectionDom(): void {

@@ -34,6 +34,8 @@ export interface PushHost {
   openFile(relPath: string): Promise<void>;
   refresh(): Promise<void>;
   showLocalChanges(): Promise<void>;
+  /** The Conflicts dialog, when Merge / Rebase of a rejected push stops on conflicts. */
+  resolveConflicts(): Promise<boolean>;
   /** Closes the other modal windows (commit dialog, diff window): one modal window at a time. */
   closeOtherModals(): void;
 }
@@ -550,19 +552,30 @@ export class PushDialog implements vscode.Disposable {
         if (rebase) await git.rebase(s.root, onto);
         else await git.merge(s.root, onto);
       });
+      await this.host.refresh();
       return true;
     } catch (e) {
       const conflicts = await git.conflicts(s.root).catch(() => []);
-      const files = `${conflicts.length} file${conflicts.length === 1 ? '' : 's'}`;
       if (!conflicts.length) {
         void vscode.window.showErrorMessage(`${rebase ? 'Rebase' : 'Merge'} failed: ${errorText(e)}`);
-      } else if (rebase) {
+        await this.host.refresh();
+        return false;
+      }
+      // The Conflicts dialog once Local Changes shows them (see runGitAction); then Continue (or commit
+      // the merge) and push again.
+      await this.host.refresh();
+      if (await this.host.resolveConflicts().catch(() => false)) return false;
+      const files = `${conflicts.length} file${conflicts.length === 1 ? '' : 's'}`;
+      if (rebase) {
         const answer = await vscode.window.showWarningMessage(
           `Rebase stopped: conflicts in ${files}. Resolve them in Local Changes, Continue in the bar above the changes, then push again.`,
           'Show Local Changes', 'Abort Rebase',
         );
         if (answer === 'Show Local Changes') await this.host.showLocalChanges();
-        else if (answer === 'Abort Rebase') await git.rebaseAbort(s.root).catch((err) => vscode.window.showErrorMessage(errorText(err)));
+        else if (answer === 'Abort Rebase') {
+          await git.rebaseAbort(s.root).catch((err) => vscode.window.showErrorMessage(errorText(err)));
+          await this.host.refresh();
+        }
       } else {
         const answer = await vscode.window.showWarningMessage(
           `Merge stopped: conflicts in ${files}. Resolve them in Local Changes (Merge Conflicts), commit and push again.`,
@@ -571,8 +584,6 @@ export class PushDialog implements vscode.Disposable {
         if (answer === 'Show Local Changes') await this.host.showLocalChanges();
       }
       return false;
-    } finally {
-      await this.host.refresh();
     }
   }
 }

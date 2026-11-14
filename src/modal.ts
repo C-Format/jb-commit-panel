@@ -133,6 +133,11 @@ export class ModalWindow implements vscode.Disposable {
     if (this.panel && this.ready) void this.panel.webview.postMessage(m);
   }
 
+  /** A local file (an icon) as the window's webview loads it. */
+  webviewUri(file: vscode.Uri): string {
+    return this.panel?.webview.asWebviewUri(file).toString() ?? file.toString();
+  }
+
   close(): void {
     this.panel?.dispose();
   }

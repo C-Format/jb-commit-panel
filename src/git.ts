@@ -415,9 +415,14 @@ export class Git {
     }
     const mergeHead = await read('MERGE_HEAD');
     if (mergeHead) {
-      const message = (await read('MERGE_MSG')) ?? '';
-      const merged = /^Merge (?:remote-tracking )?(?:branch|branches|tag|commit) '([^']+)'/.exec(message)?.[1];
-      return { kind: 'merge', branch: (await this.head(root)).branch ?? undefined, target: merged ?? mergeHead.slice(0, 8) };
+      const raw = (await read('MERGE_MSG')) ?? '';
+      const merged = /^Merge (?:remote-tracking )?(?:branch|branches|tag|commit) '([^']+)'/.exec(raw)?.[1];
+      // The merge commit goes with -m, which keeps comment lines ("# Conflicts: …"): leave them out here.
+      const message = raw.split('\n').filter((l) => !l.startsWith('#')).join('\n').trim();
+      return {
+        kind: 'merge', branch: (await this.head(root)).branch ?? undefined, target: merged ?? mergeHead.slice(0, 8),
+        message: message || undefined,
+      };
     }
     for (const [file, kind] of [['CHERRY_PICK_HEAD', 'cherry-pick'], ['REVERT_HEAD', 'revert']] as const) {
       const hash = await read(file);
@@ -671,6 +676,44 @@ export class Git {
     return out.split('\0').filter(Boolean);
   }
 
+  /** Unresolved conflicts with what each side has (the index stages of each file), by path. */
+  async conflictFiles(root: string): Promise<ConflictFile[]> {
+    const out = await this.text(root, ['ls-files', '--unmerged', '-z']);
+    const stages = new Map<string, Map<string, string>>();
+    for (const record of out.split('\0')) {
+      const tab = record.indexOf('\t');
+      if (tab < 0) continue;
+      const [, object, stage] = record.slice(0, tab).split(' ');
+      const file = record.slice(tab + 1);
+      if (!stages.has(file)) stages.set(file, new Map());
+      stages.get(file)!.set(stage, object);
+    }
+    const files = [...stages].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([file, s]) => ({
+      path: file, base: s.has('1'), ours: s.has('2'), theirs: s.has('3'), binary: false,
+    }));
+    // git's own check (a NUL byte early on, or attributes) through a diff of the two blobs.
+    await mapLimit(files.filter((f) => f.ours && f.theirs), 8, async (f) => {
+      const s = stages.get(f.path)!;
+      const stat = await this.text(root, ['diff', '--numstat', s.get('2')!, s.get('3')!]).catch(() => '');
+      f.binary = stat.startsWith('-\t-\t');
+    });
+    return files;
+  }
+
+  /**
+   * Accept one side of conflicted files: git's stage 2 ("ours", HEAD) or 3 ("theirs", what comes in)
+   * becomes the file and it is marked resolved; where that side has no file (deleted there), it goes.
+   */
+  async acceptConflicts(root: string, files: ConflictFile[], stage: 'ours' | 'theirs'): Promise<void> {
+    const keep = files.filter((f) => f[stage]).map((f) => f.path);
+    const remove = files.filter((f) => !f[stage]).map((f) => f.path);
+    if (keep.length) {
+      await this.run(root, ['--literal-pathspecs', 'checkout', `--${stage}`, '--', ...keep]);
+      await this.add(root, keep);
+    }
+    if (remove.length) await this.run(root, ['--literal-pathspecs', 'rm', '--quiet', '--', ...remove]);
+  }
+
   async lastCommitMessage(root: string): Promise<string> {
     try {
       return (await this.text(root, ['log', '-1', '--format=%B'])).replace(/\s+$/, '');
@@ -772,6 +815,19 @@ export interface CommitOptions {
   signOff?: boolean;
   /** Override the author: "Name <email>" (git commit --author). */
   author?: string;
+}
+
+/** A file left in conflict: which of the index stages it has. */
+export interface ConflictFile {
+  path: string;
+  /** Stage 1, the common ancestor: without it the file was added on both sides. */
+  base: boolean;
+  /** Stage 2, git's "ours" (HEAD); false: deleted on that side. */
+  ours: boolean;
+  /** Stage 3, git's "theirs" (what is merged, picked or rebased in); false: deleted on that side. */
+  theirs: boolean;
+  /** Both sides are binary to git: no line merge, only one side or the other. */
+  binary: boolean;
 }
 
 /** Commits a push would send (Git.outgoing). */

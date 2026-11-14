@@ -175,6 +175,9 @@ img.icon { object-fit: contain; }
 .kind-renamed .name { color: var(--vscode-gitDecoration-renamedResourceForeground); }
 .kind-unversioned .name { color: var(--vscode-gitDecoration-untrackedResourceForeground); }
 .kind-conflict .name { color: var(--vscode-gitDecoration-conflictingResourceForeground); }
+/* "Resolve" after "Merge Conflicts N files", a link as in JetBrains. */
+.group-link { margin-left: 10px; color: var(--vscode-textLink-foreground); cursor: pointer; }
+.group-link:hover { color: var(--vscode-textLink-activeForeground); text-decoration: underline; }
 
 .placeholder {
   padding: 24px 16px;
@@ -949,6 +952,7 @@ body[data-view="push"] {
 .op-bar {
   flex: none;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   padding: 4px 6px 4px 8px;
@@ -957,8 +961,9 @@ body[data-view="push"] {
 }
 .op-bar[hidden], .op-bar .btn[hidden] { display: none; }
 .op-icon { flex: none; color: var(--vscode-editorWarning-foreground, var(--vscode-notificationsWarningIcon-foreground)); }
-/* What is going on, and below it what to do. */
-.op-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+/* What is going on, and below it what to do; in a narrow panel the buttons go to a line of their own. */
+.op-text { flex: 1 1 220px; min-width: 0; display: flex; flex-direction: column; }
+.op-buttons { flex: none; display: flex; gap: 6px; margin-left: auto; }
 .op-what, .op-hint { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .op-hint { color: var(--muted); }
 .op-bar .btn { flex: none; height: 22px; padding: 0 8px; }
@@ -1018,6 +1023,43 @@ body[data-view="message"], body[data-view="rebase"] {
 .rb .titled { margin-top: 6px; }
 .rb textarea.rb-msg { flex: 0 0 30%; min-height: 70px; resize: none; }
 .rb textarea.rb-msg[readonly] { color: var(--muted); }
+
+/* ------------------------------------------------------------ Conflicts dialog */
+
+.cf { height: 100%; display: flex; flex-direction: column; gap: 8px; padding: 10px 16px 0; }
+.cf-desc { flex: none; min-height: 18px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cf-main { flex: 1 1 0; min-height: 0; display: flex; gap: 12px; }
+.cf-table { flex: 1; min-width: 0; display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 4px; }
+.cf-list { flex: 1 1 0; min-height: 66px; overflow: auto; padding: 2px 0 4px; outline: none; }
+.cf-row {
+  height: var(--row-height);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(70px, 150px) minmax(70px, 150px);
+  align-items: center;
+  gap: 10px;
+  padding: 0 8px;
+  margin: 0 4px;
+  border-radius: 4px;
+  white-space: nowrap;
+  cursor: default;
+  user-select: none;
+}
+.cf-head { margin: 0; padding: 0 12px; border-bottom: 1px solid var(--border); border-radius: 0; color: var(--muted); }
+.cf-name { min-width: 0; display: flex; align-items: center; gap: 5px; overflow: hidden; }
+.cf-name .name { color: var(--vscode-gitDecoration-conflictingResourceForeground); }
+.cf-side { overflow: hidden; text-overflow: ellipsis; }
+.cf-side.s-modified { color: var(--vscode-gitDecoration-modifiedResourceForeground); }
+.cf-side.s-added { color: var(--vscode-gitDecoration-addedResourceForeground); }
+.cf-side.s-deleted { color: var(--vscode-gitDecoration-deletedResourceForeground); }
+.cf-list .cf-row:hover { background: var(--vscode-list-hoverBackground); }
+.cf-list .cf-row.selected, .cf-list .cf-row.selected:hover { background: var(--vscode-list-inactiveSelectionBackground); }
+.cf-list:focus .cf-row.selected {
+  background: var(--vscode-list-activeSelectionBackground);
+  color: var(--vscode-list-activeSelectionForeground);
+}
+.cf-list:focus .cf-row.selected .name, .cf-list:focus .cf-row.selected .cf-side, .cf-list:focus .cf-row.selected .hint { color: inherit; }
+.cf-buttons { flex: none; width: 140px; display: flex; flex-direction: column; gap: 6px; }
+.cf-buttons .btn { height: 28px; }
 
 /* ------------------------------------------------------------ Stash tab */
 
