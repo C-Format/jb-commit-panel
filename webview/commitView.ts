@@ -1,8 +1,9 @@
 // Commit Changes dialog (an editor tab), laid out like the JetBrains one: files with checkboxes and the
 // commit message on the left, Git options on the right, the diff below, Cancel / Commit at the bottom.
 // When the tab is too short for that, the diff moves to the right of everything else.
-import type { DialogPrefs, DiffMode, FileKind, FixupTarget, StateMessage, ToWebview } from '../src/shared/protocol';
+import type { DialogPrefs, DiffMode, FileKind, FixupTarget, PartialContent, StateMessage, ToWebview } from '../src/shared/protocol';
 import { ChangesTree } from './changesTree';
+import type { InclusionHost } from './diff';
 import { DiffPane } from './diffPane';
 import { $, dragHandle, esc, icon, post, primaryMod, tb } from './dom';
 import type { Row } from './tree';
@@ -37,6 +38,11 @@ export function startDialog(): void {
   };
   let state: StateMessage | null = null;
   let included = new Set<string>();
+  /**
+   * Checked files with some changes unchecked in the diff: the keys of those changes (to check the diff's
+   * boxes when it is drawn again) and what is committed of the file.
+   */
+  const partial = new Map<string, { excluded: Set<string>; content: PartialContent }>();
   /** Inclusion that waits for the first state (paths null: everything in Changes). */
   let pendingInclusion: { paths: string[] | null } | null = null;
   /** Opened with ⌥⌘K: "Commit and Push…" is the default button. */
@@ -107,12 +113,15 @@ export function startDialog(): void {
     persist: persistPrefs,
     checkboxes: () => true,
     isIncluded: (f) => included.has(f.path),
+    isPartial: (f) => partial.has(f.path),
     setIncluded: (files, on) => {
       for (const f of files) {
         if (on) included.add(f.path);
         else included.delete(f.path);
+        partial.delete(f.path);
       }
       updateLegend();
+      if (diff.path && files.some((f) => f.path === diff.path)) diff.syncInclusion();
     },
     onSelect: (row) => showRow(row),
     onOpen: (f) => post({ type: 'open', path: f.path }),
@@ -126,7 +135,47 @@ export function startDialog(): void {
     enabled: diffVisible,
     files: () => tree.allFiles(),
     gotoFile: (f) => tree.reveal(f),
+    inclusion: (path) => inclusionOf(path),
+    // ⌘⏎ commits (and ⌥⌘K pushes) from the diff's editor too, as from anywhere in the dialog.
+    passKey: (e) => primaryMod(e) && (e.key === 'Enter' || (e.altKey && e.code === 'KeyK')),
   });
+
+  // ---------------------------------------------------------------- partial commit
+
+  /**
+   * The checkboxes at the changes of a file: all unchecked when the file is, else the ones left out; each
+   * click (or edit) comes back here and makes the file checked, unchecked or checked in part.
+   */
+  function inclusionOf(path: string): InclusionHost {
+    return {
+      initial: (keys) => {
+        if (!included.has(path)) return keys.map(() => true);
+        const out = partial.get(path)?.excluded;
+        return keys.map((k) => !!out?.has(k));
+      },
+      changed: (r) => {
+        if (!r.keys.length) return; // no differences left: nothing to say about the file
+        const wasIn = included.has(path);
+        const wasPartial = partial.has(path);
+        const out = r.keys.filter((_, i) => r.excluded[i]);
+        if (out.length === r.keys.length) {
+          included.delete(path);
+          partial.delete(path);
+        } else {
+          included.add(path);
+          if (out.length && r.content !== undefined) {
+            partial.set(path, { excluded: new Set(out), content: { path, content: r.content, base: r.base, working: r.working } });
+          } else {
+            partial.delete(path);
+          }
+        }
+        if (wasIn !== included.has(path) || wasPartial !== partial.has(path)) {
+          tree.render();
+          updateLegend();
+        }
+      },
+    };
+  }
 
   // ---------------------------------------------------------------- helpers
 
@@ -211,10 +260,12 @@ export function startDialog(): void {
     const present = new Set(state.files.map((f) => f.path));
     const wanted = paths ?? state.files.filter((f) => f.group === 'changes').map((f) => f.path);
     included = new Set(wanted.filter((p) => present.has(p)));
+    partial.clear();
     const all = tree.allFiles();
     const first = all.find((f) => included.has(f.path)) ?? all[0];
     if (first) {
       tree.reveal(first);
+      diff.syncInclusion();
     } else {
       tree.render();
       diff.showEmpty(state.root && !state.error ? 'No local changes' : '');
@@ -328,8 +379,11 @@ export function startDialog(): void {
       return;
     }
     saveDraft();
+    // Text typed into the diff goes to the file first: the parts of files are made of the text with it.
+    diff.flushEdit();
+    const parts = paths.map((p) => partial.get(p)?.content).filter((c): c is PartialContent => !!c);
     post({
-      type: 'commit', message, amend, paths, push: push && !fixup, rebase: rebase && !!fixup,
+      type: 'commit', message, amend, paths, partial: parts.length ? parts : undefined, push: push && !fixup, rebase: rebase && !!fixup,
       signOff: ui.signOff, author: authorEl.value.trim() || undefined,
     });
   }
@@ -468,6 +522,14 @@ export function startDialog(): void {
 
     const present = new Set(m.files.map((f) => f.path));
     for (const p of [...included]) if (!present.has(p)) included.delete(p);
+    // A file committed in part that is no longer a modified one (deleted meanwhile…): unchecked, to be looked at again.
+    const kinds = new Map(m.files.map((f) => [f.path, f.kind]));
+    for (const p of [...partial.keys()]) {
+      const kind = kinds.get(p);
+      if (kind === 'modified' || kind === 'renamed') continue;
+      partial.delete(p);
+      included.delete(p);
+    }
 
     if (pendingInclusion) {
       const { paths } = pendingInclusion;
@@ -542,6 +604,14 @@ export function startDialog(): void {
       case 'error':
         setStatus(m.message, true);
         break;
+      case 'partialStale': {
+        // Nothing was committed: the file is shown again as it is now, its checkboxes kept where they still fit.
+        const f = tree.allFiles().find((x) => x.path === m.path);
+        if (f) tree.reveal(f);
+        diff.reload();
+        setStatus(m.message, true);
+        break;
+      }
     }
   });
 

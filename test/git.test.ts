@@ -500,6 +500,7 @@ async function main() {
     await conflictsDialog();
     await commitFilesMenu();
     await fileHistory();
+    await partialCommit();
 
     // Parser edge cases.
     assert.deepEqual(parseStatus(''), []);
@@ -853,6 +854,77 @@ async function fileHistory(): Promise<void> {
     const quoted = parseLineHistory(`\x1e${fields}\0\ndiff --git "a/d\\303\\251j\\303\\240 vu.txt" "b/d\\303\\251j\\303\\240 vu.txt"\n`
       + `--- "a/d\\303\\251j\\303\\240 vu.txt"\n+++ "b/d\\303\\251j\\303\\240 vu.txt"\n@@ -1 +1 @@\n`);
     assert.equal(quoted[0].file?.path, 'déjà vu.txt');
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Partial commit (changes unchecked in the commit dialog's diff): exactly the given content goes in, from a
+ * temporary index; the working tree, other staged files and the left-out changes stay as they were.
+ */
+async function partialCommit(): Promise<void> {
+  const repo = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'jbcp-partial-')));
+  try {
+    const c = (...args: string[]) => sh(repo, ...args);
+    c('init', '-q', '-b', 'main');
+    c('config', 'user.email', 'test@example.com');
+    c('config', 'user.name', 'Test');
+    c('config', 'commit.gpgsign', 'false');
+    write(repo, 'f.txt', '1\n2\n3\n4\n5\n6\n7\n8\n9\n');
+    write(repo, 'staged.txt', 's\n');
+    write(repo, 'old.txt', 'a\nb\nc\nd\ne\nf\ng\n');
+    // Racy git: same.txt changes within the second the index was last written, to the same size, so only
+    // its content tells; the commit comes a second later, when a copy of the index is newer than that
+    // (and nothing writes the real index in between: no unversioned file to add first).
+    await new Promise((r) => setTimeout(r, 1020 - (Date.now() % 1000)));
+    write(repo, 'same.txt', 'x\n');
+    c('add', '-A');
+    c('commit', '-q', '-m', 'init');
+    write(repo, 'staged.txt', 'S\n');
+    write(repo, 'new.txt', 'n\n');
+    c('add', 'staged.txt', 'new.txt'); // staged.txt staged, but not checked: stays staged; new.txt added
+    write(repo, 'same.txt', 'X\n');
+    const gitDir = await git.gitDir(repo);
+    await new Promise((r) => setTimeout(r, 1100));
+
+    write(repo, 'f.txt', '1\nTWO\n3\n4\n5\n6\n7\nEIGHT\n9\n');
+    let files = await git.status(repo);
+    await git.commit(repo, gitDir, {
+      message: 'part', amend: false, files: files.filter((f) => ['f.txt', 'new.txt', 'same.txt'].includes(f.path)),
+      partial: [{ path: 'f.txt', content: Buffer.from('1\nTWO\n3\n4\n5\n6\n7\n8\n9\n') }],
+    });
+    assert.equal(c('show', 'HEAD:f.txt'), '1\nTWO\n3\n4\n5\n6\n7\n8\n9\n', 'only the checked change is committed');
+    assert.equal(fs.readFileSync(path.join(repo, 'f.txt'), 'utf8'), '1\nTWO\n3\n4\n5\n6\n7\nEIGHT\n9\n', 'the working file stays');
+    assert.equal(c('show', 'HEAD:same.txt'), 'X\n', 'a whole file changed in the same second as the index is committed too');
+    assert.deepEqual(c('show', '--name-status', '--format=', 'HEAD').trim().split('\n').sort(), ['A\tnew.txt', 'M\tf.txt', 'M\tsame.txt']);
+    assert.equal(c('status', '--porcelain'), ' M f.txt\nM  staged.txt\n', 'the left-out change unstaged, staged.txt still staged');
+    assert.ok(!fs.readdirSync(gitDir).some((n) => n.startsWith('jbcp-index')), 'the temporary index is gone');
+
+    // Amend with a part of a renamed file whose working copy has CRLF (autocrlf): git's line ends go in.
+    c('config', 'core.autocrlf', 'true');
+    write(repo, 'old.txt', 'A\r\nb\r\nc\r\nd\r\ne\r\nf\r\nG\r\n');
+    c('mv', 'old.txt', 'renamed.txt');
+    files = await git.status(repo);
+    const renamed = files.find((f) => f.path === 'renamed.txt');
+    assert.equal(renamed?.kind, 'renamed');
+    await git.commit(repo, gitDir, {
+      message: 'part (amended)', amend: true, files: [renamed!],
+      partial: [{ path: 'renamed.txt', content: Buffer.from('A\r\nb\r\nc\r\nd\r\ne\r\nf\r\ng\r\n') }],
+    });
+    assert.equal(c('rev-list', '--count', 'HEAD').trim(), '2', 'amended');
+    assert.equal(c('show', 'HEAD:renamed.txt'), 'A\nb\nc\nd\ne\nf\ng\n', 'the checked change, LF in the commit');
+    assert.equal(c('show', 'HEAD:f.txt'), '1\nTWO\n3\n4\n5\n6\n7\n8\n9\n', 'the earlier part is still there');
+    assert.ok(!c('ls-tree', '--name-only', 'HEAD').split('\n').includes('old.txt'), 'the old name is gone');
+    assert.equal(c('status', '--porcelain'), ' M f.txt\n M renamed.txt\nM  staged.txt\n');
+    assert.equal(c('diff', 'renamed.txt').split('\n').filter((l) => /^[-+][^-+]/.test(l)).join('|'), '-g|+G', 'only the left-out change remains');
+
+    // During a merge a commit takes the whole index: a part is refused.
+    fs.writeFileSync(path.join(gitDir, 'MERGE_HEAD'), `${c('rev-parse', 'HEAD').trim()}\n`);
+    await assert.rejects(git.commit(repo, gitDir, {
+      message: 'no', amend: false, files: files.filter((f) => f.path === 'f.txt'), partial: [{ path: 'f.txt', content: Buffer.from('x\n') }],
+    }), /merge/);
+    fs.unlinkSync(path.join(gitDir, 'MERGE_HEAD'));
   } finally {
     fs.rmSync(repo, { recursive: true, force: true });
   }

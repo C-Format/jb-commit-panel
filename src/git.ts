@@ -835,11 +835,16 @@ export class Git {
 
     const pathspecs = commitPathspecs(files);
     if (await isInSequencerState(gitDir)) {
+      if (opts.partial?.length) throw new GitError('Parts of files can\'t be committed during a merge, cherry-pick or revert', '', null);
       // A merge / cherry-pick / revert can't be committed partially: stage the selection, commit the index.
       if (pathspecs.length) {
         await this.run(root, [...literal, 'add', '-A', ...fromStdin], { input: pathspecs.join('\0') });
       }
       await this.run(root, ['commit', '-m', message, ...extra]);
+      return;
+    }
+    if (opts.partial?.length) {
+      await this.commitWithParts(root, gitDir, { message, amend, pathspecs, partial: opts.partial, extra });
       return;
     }
 
@@ -850,6 +855,62 @@ export class Git {
       await this.run(root, args, { input: pathspecs.join('\0') });
     } else {
       await this.run(root, args); // amend message only
+    }
+  }
+
+  /**
+   * A commit with some files in part (changes unchecked in the diff), which `commit --only` can't do: it is
+   * made from a temporary index, HEAD plus the checked files, the partial ones with exactly the given
+   * content. The working tree doesn't change, and neither does what is staged for other files; then the
+   * real index gets the committed version of the committed files, as `--only` does.
+   */
+  private async commitWithParts(root: string, gitDir: string, c: {
+    message: string; amend: boolean; pathspecs: string[]; partial: PartialFile[]; extra: string[];
+  }): Promise<void> {
+    const literal = ['--literal-pathspecs'];
+    const fromStdin = ['--pathspec-from-file=-', '--pathspec-file-nul'];
+    const temp = path.join(gitDir, `jbcp-index-${process.pid}-${Date.now()}`);
+    const env = { GIT_INDEX_FILE: temp };
+    try {
+      // A copy of the real index keeps the stat data of the files: otherwise `git commit` reads them all again.
+      // With the real one's time (a second earlier, to be safe): git trusts stat data only for files changed
+      // before the index was written, and a copy made now would vouch for a file changed in the same second.
+      const real = path.join(gitDir, 'index');
+      const st = await fs.stat(real).catch(() => null);
+      if (st) {
+        await fs.copyFile(real, temp);
+        await fs.utimes(temp, st.atime, new Date(st.mtimeMs - 1000));
+      }
+      await this.run(root, ['read-tree', '--reset', 'HEAD'], { env });
+      await this.run(root, [...literal, 'add', '-A', ...fromStdin], { env, input: c.pathspecs.join('\0') });
+      // The partial files keep the mode `add` found; their content is what was checked.
+      const listed = await this.text(root, [...literal, 'ls-files', '-s', '-z', '--', ...c.partial.map((p) => p.path)], { env });
+      const modes = new Map<string, string>();
+      for (const rec of listed.split('\0')) {
+        const m = /^(\d+) [0-9a-f]+ 0\t(.*)$/s.exec(rec);
+        if (m) modes.set(m[2], m[1]);
+      }
+      let info = '';
+      for (const p of c.partial) {
+        // --path: the attributes of the file apply (line ends, filters), as when `git add` reads it.
+        const blob = (await this.text(root, ['hash-object', '-w', '--stdin', `--path=${p.path}`], { input: p.content })).trim();
+        info += `${modes.get(p.path) ?? '100644'} ${blob}\t${p.path}\0`;
+      }
+      await this.run(root, ['update-index', '-z', '--index-info'], { env, input: info });
+      await this.run(root, ['commit', '-m', c.message, ...c.extra, ...(c.amend ? ['--amend'] : [])], { env });
+    } finally {
+      await fs.rm(temp, { force: true });
+    }
+    // The real index: the committed files as committed (a partial file's unchecked changes stay unstaged).
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await this.run(root, [...literal, 'reset', '-q', 'HEAD', ...fromStdin], { input: c.pathspecs.join('\0') });
+        return;
+      } catch (e) {
+        // Another git (VS Code's own) may hold index.lock for a moment.
+        if (attempt >= 4 || !(e instanceof GitError) || !e.message.includes('index.lock')) throw e;
+        await new Promise((r) => setTimeout(r, 250));
+      }
     }
   }
 
@@ -902,6 +963,14 @@ export interface CommitOptions {
   signOff?: boolean;
   /** Override the author: "Name <email>" (git commit --author). */
   author?: string;
+  /** Files of `files` committed in part: this content goes in instead of the working file. */
+  partial?: PartialFile[];
+}
+
+/** What of a file a partial commit takes: the bytes as they would be in the working tree. */
+export interface PartialFile {
+  path: string;
+  content: Buffer;
 }
 
 /** A file left in conflict: which of the index stages it has. */

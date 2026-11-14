@@ -370,6 +370,115 @@ try {
   check('dialog: busy disables Commit', r.disabled && r.status === 'Committing…', r);
   check('dialog: error shown after busy ends', r.after === 'Commit failed: hook said no' && r.enabled, r);
 
+  // ------------------------------------------------------------ partial commit: checkboxes at the changes
+  await open('dialog');
+  await evaluate(helpers);
+  const partialHelpers = `
+    window.boxes = () => [...document.querySelectorAll('#cdiff .jb-include-gutter .jb-include')]
+      .filter((b) => getComputedStyle(b.parentElement).visibility !== 'hidden');
+    window.states = () => boxes().map((b) => (b.classList.contains('on') ? 1 : 0)).join('');
+    window.press = (b) => b.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+    window.fileCheck = (name) => [...document.querySelectorAll('#ctree .row.file')].find((r) => r.querySelector('.name').textContent === name).querySelector('.check');
+    window.state = (name) => fileCheck(name).className.replace('check ', '');
+  `;
+  await evaluate(partialHelpers);
+  r = await evaluate(`(async () => {
+    await wait(300);
+    const start = { states: states(), file: state('api_camera_sync.py') };
+    press(boxes()[1]);
+    await wait(80);
+    const unchecked = { states: states(), file: state('api_camera_sync.py'), outlined: document.querySelectorAll('#cdiff .cm-merge-b .cm-line.jb-out').length,
+      folder: [...document.querySelectorAll('#ctree .row.dir')].find((r) => r.querySelector('.name').textContent === 'packaging').querySelector('.check').className };
+    const msg = document.getElementById('cmsg');
+    msg.value = 'Part of it'; msg.dispatchEvent(new Event('input'));
+    key(msg, { key: 'Enter', metaKey: true });
+    await wait(30);
+    const c = sent('commit').at(-1);
+    const expected = DIFF.modified.replace('from dataclasses import dataclass\\n\\nimport requests\\n', 'from dataclasses import dataclass\\n');
+    return { start, unchecked, paths: c.paths, parts: c.partial?.map((p) => p.path), same: c.partial?.[0].content === expected,
+      hashes: !!c.partial?.[0].base && !!c.partial?.[0].working && c.partial[0].base !== c.partial[0].working };
+  })()`);
+  check('partial: every change of a modified file has a checkbox, all checked with the file', r.start.states === '1111' && r.start.file === 'on', r.start);
+  check('partial: unchecking a change outlines it and makes the file (and its folder) checked in part',
+    r.unchecked.states === '1011' && r.unchecked.file === 'mixed' && r.unchecked.outlined > 0 && r.unchecked.folder.includes('mixed'), r.unchecked);
+  check('partial: the commit sends the file with that change reverted, and the hashes of both sides', JSON.stringify(r.paths) === '["packaging/api_camera_sync.py"]'
+    && JSON.stringify(r.parts) === '["packaging/api_camera_sync.py"]' && r.same && r.hashes, r);
+
+  r = await evaluate(`(async () => {
+    fileCheck('api_camera_sync.py').click();
+    await wait(80);
+    const whole = { states: states(), file: state('api_camera_sync.py') };
+    fileCheck('api_camera_sync.py').click();
+    await wait(80);
+    const off = { states: states(), file: state('api_camera_sync.py'), legend: document.getElementById('legend').textContent };
+    press(boxes()[2]);
+    await wait(80);
+    const one = { states: states(), file: state('api_camera_sync.py'), legend: document.getElementById('legend').textContent };
+    for (const i of [0, 1, 3]) {
+      press(boxes()[i]);
+      await wait(60);
+    }
+    const all = { states: states(), file: state('api_camera_sync.py') };
+    key(document.getElementById('cmsg'), { key: 'Enter', metaKey: true });
+    await wait(30);
+    return { whole, off, one, all, last: sent('commit').at(-1) };
+  })()`);
+  check('partial: the file checkbox in the tree checks all of its changes again', r.whole.file === 'on' && r.whole.states === '1111', r.whole);
+  check('partial: unchecking the file unchecks every change', r.off.file === 'off' && r.off.states === '0000' && r.off.legend === '', r.off);
+  check('partial: checking one change of an unchecked file checks the file in part', r.one.file === 'mixed' && r.one.states === '0010' && r.one.legend === '1 modified', r.one);
+  check('partial: all changes checked one by one: the whole file, committed without parts', r.all.file === 'on' && r.all.states === '1111'
+    && !r.last.partial && r.last.paths.includes('packaging/api_camera_sync.py'), r);
+
+  r = await evaluate(`(async () => {
+    press(boxes()[3]);
+    await wait(60);
+    document.querySelector('#cdiff [data-act="unified"]').click();
+    await wait(300);
+    // The last change is below what the editor draws: scroll to it and back.
+    const scroller = document.querySelector('#cdiff .cm-scroller');
+    const top = states();
+    scroller.scrollTop = 1e6;
+    await wait(150);
+    const bottom = states();
+    scroller.scrollTop = 0;
+    await wait(150);
+    const unified = { top, bottom, file: state('api_camera_sync.py') };
+    // Typed into the diff, then ⌘⏎ before the pause that sends edits: the edit goes first, the part has it.
+    const line = [...document.querySelectorAll('#cdiff .cm-line')].find((l) => l.textContent.startsWith('LIMIT'));
+    const text = document.createTreeWalker(line, NodeFilter.SHOW_TEXT).nextNode();
+    document.querySelector('#cdiff .cm-content').focus();
+    const range = document.createRange();
+    range.setStart(text, 0);
+    range.collapse(true);
+    getSelection().removeAllRanges();
+    getSelection().addRange(range);
+    document.execCommand('insertText', false, 'Y');
+    await wait(30); // the editor reads the typed text (between two key presses of a person)
+    const before = window.__sent.length;
+    // ⌘⏎ right in the diff's editor: it commits, without inserting a line there first.
+    key(document.querySelector('#cdiff .cm-content'), { key: 'Enter', metaKey: true });
+    await wait(30);
+    const order = window.__sent.slice(before).map((m) => m.type).filter((t) => t === 'editWorkingFile' || t === 'commit');
+    const c = sent('commit').at(-1);
+    return { unified, order, typed: c.partial?.[0].content.includes('YLIMIT'),
+      edit: sent('editWorkingFile').at(-1)?.content === DIFF.modified.replace('LIMIT = 48', 'YLIMIT = 48') };
+  })()`);
+  check('partial: the checkboxes stay when the diff switches to unified', r.unified.top.startsWith('111') && r.unified.bottom.endsWith('0')
+    && r.unified.file === 'mixed', r.unified);
+  check('partial: ⌘⏎ in the diff commits; text typed there goes to the file first (no extra line), the part has it',
+    r.order.join() === 'editWorkingFile,commit' && r.typed && r.edit, r);
+
+  r = await evaluate(`(async () => {
+    document.querySelector('#ctree .row.file').click();
+    await wait(60);
+    const requests = sent('requestDiff').length;
+    reply({ type: 'partialStale', path: 'packaging/api_camera_sync.py', message: 'packaging/api_camera_sync.py changed after its changes were checked. Check them again and commit.' });
+    await wait(150);
+    return { selected: document.querySelector('#ctree .row.selected .name')?.textContent, status: document.getElementById('cstatus').textContent,
+      asked: sent('requestDiff').slice(requests).some((m) => m.path === 'packaging/api_camera_sync.py') };
+  })()`);
+  check('partial: a file that changed meanwhile is shown again, with the reason', r.selected === 'api_camera_sync.py' && r.asked && r.status.includes('changed after'), r);
+
   // ------------------------------------------------------------ dialog in a short tab
   await open('dialog', 1600, 480);
   await evaluate(helpers);
@@ -994,6 +1103,7 @@ try {
     return { before, revert, typed, undone, leaked, kept: pane.querySelector('.cm-editor').__kept === true };
   })()`);
   check('editable diff: the working-tree side is editable, with a revert arrow at each change', r.before.editable === 'true' && r.before.arrows >= 2 && r.before.count === '4 differences', r.before);
+  check('editable diff: no checkboxes at the changes outside the commit dialog', await evaluate(`!document.querySelector('#diffPane .jb-include')`), null);
   check('editable diff: the arrow reverts its change at once, the file gets it after a pause', r.revert.count === '3 differences' && r.revert.sentYet === 0
     && r.revert.sent === 1 && r.revert.path === 'packaging/distribute_cameras.py' && r.revert.old && !r.revert.stillNew, r.revert);
   check('editable diff: typing goes to the file', r.typed === true, r.typed);

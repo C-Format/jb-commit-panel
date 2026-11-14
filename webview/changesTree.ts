@@ -25,6 +25,8 @@ export interface TreeHost {
   /** False: rows carry no context for the VS Code context menu (it is for working-tree changes). */
   contextMenu?: boolean;
   isIncluded(f: FileEntry): boolean;
+  /** Included with some of its changes left out (unchecked in the diff): the checkbox shows "partly". */
+  isPartial?(f: FileEntry): boolean;
   setIncluded(files: FileEntry[], on: boolean): void;
   /** The user selected a row (or the selection moved to another row). */
   onSelect(row: Row | undefined): void;
@@ -245,8 +247,13 @@ export class ChangesTree {
 
   checkState(files: FileEntry[]): 'on' | 'off' | 'mixed' {
     let on = 0;
-    for (const f of files) if (this.host.isIncluded(f)) on++;
-    return on === 0 ? 'off' : on === files.length ? 'on' : 'mixed';
+    let partly = false;
+    for (const f of files) {
+      if (!this.host.isIncluded(f)) continue;
+      on++;
+      if (this.host.isPartial?.(f)) partly = true;
+    }
+    return on === 0 ? 'off' : on === files.length && !partly ? 'on' : 'mixed';
   }
 
   focus(): void {
@@ -271,7 +278,7 @@ export class ChangesTree {
       const ctx = this.host.rowContext ? JSON.stringify({ ...this.host.rowContext(r), paths: [f.path], preventDefaultContextMenuItems: true })
         : this.host.contextMenu === false ? NO_MENU
           : JSON.stringify({ webviewSection: 'file', path: f.path, group: f.group, preventDefaultContextMenuItems: true });
-      const check = checks ? `<span class="check ${this.host.isIncluded(f) ? 'on' : 'off'}" data-action="toggle"></span>` : '';
+      const check = checks ? `<span class="check ${this.checkState([f])}" data-action="toggle"></span>` : '';
       return `<div class="row file kind-${f.kind}${sel}" data-key="${attr(r.key)}" style="--depth:${r.depth}" data-vscode-context="${attr(ctx)}" role="treeitem">`
         + `<span class="twisty"></span>${check}`
         + `${iconHtml(f.icon, 'file')}<span class="name">${esc(basename(f.path))}</span><span class="hint">${esc(hint)}</span></div>`;
@@ -320,12 +327,14 @@ export class ChangesTree {
     this.render();
   }
 
-  /** A checkbox click toggles its row; Space toggles every selected row the same way. */
+  /**
+   * A checkbox click toggles its row; Space toggles every selected row the same way. Anything not wholly
+   * checked (a file committed in part too) becomes checked, as in JetBrains.
+   */
   private toggleInclusion(row: Row, wholeSelection = false): void {
     if (!this.host.checkboxes()) return;
     const files = wholeSelection && this.isSelected(row.key) ? this.selectedFiles() : filesOf(row);
-    const turnOn = files.length === 1 ? !this.host.isIncluded(files[0]) : this.checkState(files) !== 'on';
-    this.host.setIncluded(files, turnOn);
+    this.host.setIncluded(files, this.checkState(files) !== 'on');
     this.render();
   }
 

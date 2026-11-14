@@ -2,7 +2,7 @@
 // "hash path / Current version" header and the viewer itself.
 import type { Extension } from '@codemirror/state';
 import type { DiffMessage, DiffMode, FileEntry, SyntaxPalette } from '../src/shared/protocol';
-import { DiffViewer } from './diff';
+import { DiffViewer, type InclusionHost } from './diff';
 import { attr, esc, icon, isDark, post } from './dom';
 import { buildHighlight } from './highlight';
 import { languageFor } from './languages';
@@ -24,6 +24,10 @@ export interface DiffHost {
   gotoFile(file: FileEntry): void;
   /** Asks for a diff another way than `requestDiff` of the working tree (e.g. a file of a stash). */
   fetch?(path: string, requestId: number): void;
+  /** Checkboxes at the changes of a file that can be committed in part (the commit dialog). */
+  inclusion?(path: string): InclusionHost | undefined;
+  /** Keys the editable diff leaves to the host (⌘⏎ commits in the commit dialog instead of inserting a line). */
+  passKey?(e: KeyboardEvent): boolean;
 }
 
 /** Edits of the working-tree side go to the extension after this pause in typing. */
@@ -176,6 +180,20 @@ export class DiffPane {
     if (this.current) post({ type: 'open', path: this.current.path });
   }
 
+  /** The checkboxes at the changes as the host has them now (it checked or unchecked the whole file). */
+  syncInclusion(): void {
+    this.viewer.syncInclusion();
+  }
+
+  /** Asks for the shown file again and draws what comes back even if it looks the same. */
+  reload(): void {
+    const cur = this.current;
+    if (!cur) return;
+    cur.msg = undefined;
+    cur.renderKey = undefined;
+    this.request(cur.path);
+  }
+
   updateFilePos(): void {
     const all = this.host.files();
     const i = this.current ? all.findIndex((f) => f.path === this.current!.path) : -1;
@@ -215,8 +233,8 @@ export class DiffPane {
     this.edit = { path, content: change.content, timer: window.setTimeout(() => this.flushEdit(), EDIT_DELAY) };
   }
 
-  /** Sends the waiting edit now (another file is about to be shown, or the pause is over). */
-  private flushEdit(): void {
+  /** Sends the waiting edit now (another file is about to be shown, the pause is over, or a commit starts). */
+  flushEdit(): void {
     const e = this.edit;
     if (!e) return;
     clearTimeout(e.timer);
@@ -284,7 +302,8 @@ export class DiffPane {
       highlight: this.highlight,
       dark: this.dark,
       scrollTop: keepScroll ? this.viewer.scrollTop : 0,
-      editable: m.editable ? { onChange: (change) => this.onEdit(path, change) } : undefined,
+      editable: m.editable ? { onChange: (change) => this.onEdit(path, change), passKey: this.host.passKey } : undefined,
+      inclusion: m.editable && m.partial ? this.host.inclusion?.(path) : undefined,
     });
     this.setCount(count);
   }

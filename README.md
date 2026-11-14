@@ -14,10 +14,12 @@ The **Commit Changes** dialog opens above the whole window. Drag it by its title
 - the files, with checkboxes;
 - the commit message, with message history (🕓);
 - Author, Amend commit and Sign-off commit;
-- the diff;
+- the diff, with a checkbox at each change of a modified file;
 - Cancel and Commit ∨ (Commit and Push… is in its menu: it commits, then opens the Push dialog).
 
 Exactly the checked files are committed, whatever is staged in the index.
+
+**Commit part of a file**: uncheck a change in the diff and the commit leaves it out. The change is drawn as an outline instead of being filled, and the file's checkbox in the list shows that only part of the file goes in. Your file doesn't change: the left-out changes stay in it as local changes. Click the file's checkbox to check all its changes again; check a change of an unchecked file to commit just that change. Parts of files can't be committed while a merge, cherry-pick or revert waits to be committed.
 
 Select several files with Shift-click or ⌘-click: Commit, Rollback, Add to VCS, Delete, Jump to Source and Copy Path then work on all of them, and Space checks or unchecks them together.
 

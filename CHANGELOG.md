@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.19.0
+
+- **Partial commit**, as in JetBrains IDEs: the diff in the Commit Changes dialog has a checkbox at each change of a modified file. Unchecked changes are left out of the commit and stay in your file as local changes; the file then shows as checked in part. The file itself isn't touched, and what is staged for other files stays staged.
+- ⌘Enter in the dialog's diff commits, instead of inserting a line into the file first.
+- In the unified diff the revert arrow ↶ sits at the first line of a change, the old lines when it has them.
+
 ## 0.18.0
 
 - **Show History**: a History tab in the Git panel with the commits that changed a file (following renames), the file's diff in each and its message. From Git → Show History in the editor and Explorer context menus, the editor tab menu, a changed file in Local Changes and the command palette. Its commits have the files menu of the Log, plus Show All Affected Files and Copy Revision Number.

@@ -71,6 +71,24 @@ export interface DiffMessage {
    * (Local Changes and the commit dialog; not for binary, too large or non-UTF-8 files).
    */
   editable?: boolean;
+  /**
+   * The changes can be committed one by one: checkboxes at the changes in the commit dialog's diff, as in
+   * JetBrains (a modified file, both sides clean UTF-8 text; not during a merge).
+   */
+  partial?: boolean;
+}
+
+/**
+ * A file committed in part (some of its changes unchecked in the commit dialog's diff): exactly this text
+ * goes into the commit, the working file stays as it is.
+ */
+export interface PartialContent {
+  path: string;
+  /** HEAD's version with the checked changes: the working text with the unchecked ones reverted, LF line ends. */
+  content: string;
+  /** textHash of the two sides it was made from (HEAD's version, the working text, both LF): checked first. */
+  base: string;
+  working: string;
 }
 
 export type SyntaxCategory =
@@ -279,6 +297,8 @@ export interface CommitRequest {
   message: string;
   amend: boolean;
   paths: string[];
+  /** Files of `paths` with some changes left out (unchecked in the diff): their content to commit. */
+  partial?: PartialContent[];
   push: boolean;
   /** Commit and Rebase… (a fixup / squash commit): then the interactive rebase that squashes it in. */
   rebase?: boolean;
@@ -307,6 +327,8 @@ export type ToWebview =
   /** The open dialog gets other files to check; `message` comes when it switches to or from a fixup. */
   | { type: 'include'; included: string[] | null; push: boolean; fixup: FixupTarget | null; message?: string }
   | { type: 'setMessage'; message: string }
+  /** A file to commit in part changed after its changes were checked: nothing was committed, show it again. */
+  | { type: 'partialStale'; path: string; message: string }
   // Log tab of the panel
   | { type: 'logRefs'; refs: RefsInfo }
   | { type: 'logCommits'; requestId: number; skip: number; commits: LogCommit[]; hasMore: boolean; error?: string }

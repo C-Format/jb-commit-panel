@@ -943,9 +943,31 @@ body[data-view="push"] {
   line-height: 1.4;
   opacity: 0.75;
 }
-.jb-revert-gutter .cm-gutterElement { display: flex; align-items: center; padding: 0 3px 0 1px; }
-.jb-revert-gutter .jb-revert { font-size: 13px; color: var(--vscode-textLink-foreground); opacity: 0.75; cursor: pointer; }
+/* Next to a change's first line; in the unified view a change with old lines begins with them. */
+.jb-revert-gutter .cm-gutterElement { display: flex; align-items: flex-start; padding: calc((1.5em - 16px) / 2) 3px 0 1px; }
+.jb-revert-gutter .jb-revert { font-size: 13px; line-height: 16px; color: var(--vscode-textLink-foreground); opacity: 0.75; cursor: pointer; }
 .cm-merge-revert button.jb-revert:hover, .jb-revert-gutter .jb-revert:hover { opacity: 1; }
+
+/* ------------------------------------------------------------ checkboxes at the changes (partial commit) */
+
+.jb-include-gutter .cm-gutterElement { display: flex; align-items: flex-start; padding: calc((1.5em - 14px) / 2) 2px 0 6px; }
+.jb-include-gutter .check { cursor: pointer; }
+
+/* An unchecked change, left out of the commit, is drawn as an outline instead of being filled, like JetBrains. */
+.diff-host .cm-line.jb-ins { --jb-out: var(--jb-ins-word); }
+.diff-host .cm-line.jb-mod { --jb-out: var(--jb-mod-word); }
+.diff-host .cm-line.jb-del { --jb-out: var(--jb-del-word); }
+.diff-host .cm-line.jb-out { background-color: transparent !important; }
+.diff-host .jb-out .cm-changedText { background: none !important; }
+.diff-host .cm-line.jb-out-first { box-shadow: inset 0 1px 0 var(--jb-out); }
+.diff-host .cm-line.jb-out-last { box-shadow: inset 0 -1px 0 var(--jb-out); }
+.diff-host .cm-line.jb-out-first.jb-out-last { box-shadow: inset 0 1px 0 var(--jb-out), inset 0 -1px 0 var(--jb-out); }
+/* Unified: the old lines above an unchecked change (a deletion: they are the whole change). */
+.diff-host .cm-deletedChunk:has(+ .cm-line.jb-out-next),
+.diff-host .cm-deletedChunk:has(+ .cm-line.jb-out-alone) { background-color: transparent !important; box-shadow: inset 0 1px 0 var(--jb-del-word); }
+.diff-host .cm-deletedChunk:has(+ .cm-line.jb-out-alone) { box-shadow: inset 0 1px 0 var(--jb-del-word), inset 0 -1px 0 var(--jb-del-word); }
+.diff-host .cm-deletedChunk:has(+ .cm-line.jb-out-next) .cm-deletedText,
+.diff-host .cm-deletedChunk:has(+ .cm-line.jb-out-alone) .cm-deletedText { background: none !important; }
 
 /* ------------------------------------------------------------ a stopped rebase / merge / cherry-pick / revert */
 

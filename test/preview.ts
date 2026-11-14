@@ -118,8 +118,13 @@ async function main() {
   });
 
   // CSS variables the way VS Code exposes theme colors to webviews.
-  const themeFile = path.join(os.homedir(), '.vscode/extensions/drformat.pycharm-dark-theme-0.0.4/themes/pycharm-dark-theme.json');
-  const theme = fs.existsSync(themeFile) ? parse(fs.readFileSync(themeFile, 'utf8'), [], { allowTrailingComma: true }) : { colors: {} };
+  // The user's theme, whichever version is installed (the newest).
+  const extDir = path.join(os.homedir(), '.vscode/extensions');
+  const themeDir = (fs.existsSync(extDir) ? fs.readdirSync(extDir) : [])
+    .filter((d) => d.startsWith('drformat.pycharm-dark-theme-'))
+    .sort((a, b) => a.localeCompare(b, 'en', { numeric: true })).at(-1);
+  const themeFile = themeDir ? path.join(extDir, themeDir, 'themes/pycharm-dark-theme.json') : '';
+  const theme = themeFile && fs.existsSync(themeFile) ? parse(fs.readFileSync(themeFile, 'utf8'), [], { allowTrailingComma: true }) : { colors: {} };
   // Colors the theme leaves to VS Code: its dark defaults, as a real webview gets them.
   const darkDefaults: Record<string, string> = {
     'foreground': '#cccccc', 'descriptionForeground': '#ccccccb3', 'errorForeground': '#f48771', 'icon.foreground': '#c5c5c5',
@@ -268,11 +273,13 @@ window.acquireVsCodeApi = () => ({
       window.postMessage({ type: 'palette', palette: PALETTE }, '*');
       window.postMessage(STATE, '*');
     }
-    // Working-tree diffs are editable; an edit comes back as the next diff, like after a refresh.
-    if (m.type === 'requestDiff') window.postMessage({ ...DIFF, editable: VIEW === 'panel' || VIEW === 'dialog', requestId: m.requestId, path: m.path, origLabel: '3e4bc481  ' + m.path, modified: window.__working?.[m.path] ?? DIFF.modified }, '*');
+    // Working-tree diffs are editable; an edit comes back as the next diff, like after a refresh. In the
+    // commit dialog a modified file can be committed in part (checkboxes at its changes).
+    const partial = (p) => VIEW === 'dialog' && STATE.files.find((f) => f.path === p)?.kind === 'modified';
+    if (m.type === 'requestDiff') window.postMessage({ ...DIFF, editable: VIEW === 'panel' || VIEW === 'dialog', partial: partial(m.path), requestId: m.requestId, path: m.path, origLabel: '3e4bc481  ' + m.path, modified: window.__working?.[m.path] ?? DIFF.modified, version: DIFF.version + (window.__working?.[m.path]?.length ?? '') }, '*');
     if (m.type === 'editWorkingFile') {
       (window.__working ??= {})[m.path] = m.content;
-      setTimeout(() => window.postMessage({ ...DIFF, editable: true, requestId: 999, path: m.path, origLabel: '3e4bc481  ' + m.path, modified: m.content, version: 'edit' + m.content.length }, '*'), 60);
+      setTimeout(() => window.postMessage({ ...DIFF, editable: true, partial: partial(m.path), requestId: 999, path: m.path, origLabel: '3e4bc481  ' + m.path, modified: m.content, version: 'edit' + m.content.length }, '*'), 60);
     }
     if (m.type === 'logRefsRequest') window.postMessage({ type: 'logRefs', refs: LOG.refs }, '*');
     if (m.type === 'fileHistoryLoad') setTimeout(() => window.postMessage({ type: 'fileHistory', target: m.target, commits: HISTORY, more: false }, '*'), 10);
@@ -328,6 +335,10 @@ ${o.script ? `window.addEventListener('load', () => setTimeout(() => { ${o.scrip
     message: '', author: '', prefs: {},
   };
   page('dialog', { view: 'dialog', init });
+  // Partial commit: the second change of the file unchecked (the file then checked "in part").
+  const uncheckSecond = `document.querySelectorAll('.jb-include')[2].dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));`;
+  page('dialog-partial', { view: 'dialog', init, script: uncheckSecond });
+  page('dialog-partial-unified', { view: 'dialog', init: { ...init, prefs: { mode: 'unified' } }, script: uncheckSecond });
   page('dialog-menu', {
     view: 'dialog',
     init: { ...init, included: null, message: 'Распределение камер: режим --apply' },

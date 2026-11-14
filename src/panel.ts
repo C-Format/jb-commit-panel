@@ -4,7 +4,7 @@ import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 import { ConflictsDialog } from './conflicts';
-import { filesWithConflictMarkers, Git, isInSequencerState, type OperationState } from './git';
+import { filesWithConflictMarkers, Git, isInSequencerState, type OperationState, type PartialFile } from './git';
 import { getGitApi, type GitAPI } from './gitApi';
 import { DiffWindow } from './diffWindow';
 import { FileHistory } from './history';
@@ -16,9 +16,11 @@ import { StashController } from './stash';
 import { modalEditorsEnabled, ModalSize, openModalEditor } from './modal';
 import { PushDialog } from './push';
 import { MessageDialog, RebaseDialog } from './historyDialogs';
+import { editorText, textHash } from './shared/hash';
 import { autosquashMessage } from './shared/messages';
 import type {
-  CommitRequest, DialogPrefs, DiffMessage, FileEntry, FixupTarget, FromWebview, StateMessage, SyntaxPalette, ToWebview, ViewKind,
+  CommitRequest, DialogPrefs, DiffMessage, FileEntry, FixupTarget, FromWebview, PartialContent, StateMessage, SyntaxPalette, ToWebview,
+  ViewKind,
 } from './shared/protocol';
 import { loadSyntaxPalette } from './theme';
 import { errorText, firstLine, makeDiff, MAX_DIFF_BYTES, minimalEdit, readWorkingFile, realPath, webviewHtml } from './util';
@@ -70,6 +72,34 @@ interface Client {
   liveDiffTimer?: NodeJS.Timeout;
   /** Working-tree text (LF) each editable diff was sent with: an edit from the webview starts from it. */
   diffText: Map<string, string>;
+  /** Edits of working files from its diff, one after another; a commit waits for them. */
+  edits: Promise<void>;
+}
+
+/** The working text a partial commit was made from is no longer there: the dialog shows that file again. */
+class StalePartial extends Error {
+  constructor(readonly path: string) {
+    super(`${path} changed after its changes were checked. Check them again and commit.`);
+  }
+}
+
+/** HEAD's side of a partial commit: UTF-8 that decodes back to the same bytes, one kind of line ends, no lone \r. */
+function cleanText(bytes: Buffer, text: string): boolean {
+  const body = bytes.subarray(0, 3).equals(UTF8_BOM) ? bytes.subarray(3) : bytes;
+  if (text.includes('\0') || !Buffer.from(text, 'utf8').equals(body)) return false;
+  return text.includes('\r\n') ? !/\r(?!\n)|(?<!\r)\n/.test(text) : !text.includes('\r');
+}
+
+async function hasBom(abs: string): Promise<boolean> {
+  const fh = await fs.open(abs, 'r').catch(() => null);
+  if (!fh) return false;
+  try {
+    const buf = Buffer.alloc(3);
+    const { bytesRead } = await fh.read(buf, 0, 3, 0);
+    return bytesRead === 3 && buf.equals(UTF8_BOM);
+  } finally {
+    await fh.close();
+  }
 }
 
 /** A working-tree file as text the diff can edit (see LocalChangesView.workingText). */
@@ -96,6 +126,7 @@ function makeClient(kind: ViewKind, webview: vscode.Webview, isVisible: () => bo
     ready: false,
     pending: [],
     diffText: new Map(),
+    edits: Promise.resolve(),
   };
 }
 
@@ -448,9 +479,13 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
           client.lastDiff = { path: m.path, requestId: m.requestId };
           await this.sendDiff(client, m.path, m.requestId);
           break;
-        case 'editWorkingFile':
-          await this.editWorkingFile(client, m.path, m.content);
+        case 'editWorkingFile': {
+          // In order; a commit waits for them, it checks files against the texts the dialog saw.
+          const edit = client.edits.then(() => this.editWorkingFile(client, m.path, m.content));
+          client.edits = edit.catch(() => undefined);
+          await edit;
           break;
+        }
         case 'open':
           await this.openFile(m.path);
           break;
@@ -721,14 +756,21 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
     const origLabel = isNew ? 'New file' : `${this.head.short ?? 'HEAD'}  ${origPath}`;
     const modLabel = entry.kind === 'deleted' ? 'Deleted'
       : entry.kind === 'renamed' ? `Current version  ${entry.path}` : 'Current version';
+    const loaded: { head?: Buffer | null } = {};
     const msg = await makeDiff({ requestId, path: relPath, origLabel, modLabel }, () => Promise.all([
-      isNew ? Buffer.alloc(0) : this.git.showHead(root, origPath, MAX_DIFF_BYTES).then((b) => b ?? Buffer.alloc(0)),
+      isNew ? Buffer.alloc(0) : this.git.showHead(root, origPath, MAX_DIFF_BYTES).then((b) => (loaded.head = b) ?? Buffer.alloc(0)),
       entry.kind === 'deleted' ? Buffer.alloc(0) : readWorkingFile(path.join(root, entry.path)),
     ]));
     // Like JetBrains, the working-tree side of the diff is editable, with a revert arrow at each change.
     if (msg.status === 'text' && entry.kind !== 'deleted') {
       const working = await this.workingText(root, entry.path);
       if (working && working.text === lf(msg.modified)) msg.editable = true;
+    }
+    // ...and in the commit dialog its changes have checkboxes: a part of the file can be committed. Both
+    // sides must be text that the commit can be made of exactly (the working one is, when it is editable).
+    const head = loaded.head;
+    if (msg.editable && (entry.kind === 'modified' || entry.kind === 'renamed') && !this.merging && head && cleanText(head, msg.original)) {
+      msg.partial = true;
     }
     return msg;
   }
@@ -862,9 +904,17 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
     let committed = false;
     let failure: unknown;
     try {
+      // Edits typed into the diff go into the files first: a partial commit is checked against them.
+      await client.edits;
       committed = await this.runCommit(root, req, files);
     } catch (e) {
       failure = e;
+    }
+    if (failure instanceof StalePartial) {
+      this.setBusy(false);
+      this.postTo(client, { type: 'partialStale', path: failure.path, message: failure.message });
+      await this.refresh();
+      return;
     }
     if (failure) {
       this.setBusy(false);
@@ -888,8 +938,10 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
     // A fixup / squash commit's message is made up: no history entry, and the draft stays for later.
     if (!fixup) await this.rememberMessage(message);
     if (fromDialog && !fixup) await this.ctx.workspaceState.update(DRAFT_KEY, undefined);
+    const parts = req.partial?.length ?? 0;
     vscode.window.setStatusBarMessage(
-      amend ? '$(check) Amended the last commit' : `$(check) Committed ${files.length} file${files.length === 1 ? '' : 's'}`,
+      amend ? '$(check) Amended the last commit'
+        : `$(check) Committed ${files.length} file${files.length === 1 ? '' : 's'}${parts ? ` (${parts === files.length ? '' : `${parts} `}in part)` : ''}`,
       4000,
     );
     await this.refresh();
@@ -910,15 +962,42 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
       );
       if (answer !== 'Commit Anyway') return false;
     }
-    await this.saveDirty(root, files);
+    const partial = await this.partialFiles(root, req.partial ?? [], files);
+    // A file committed in part is taken as the diff showed it: an open document stays unsaved.
+    const inPart = new Set(partial.map((p) => p.path));
+    await this.saveDirty(root, files.filter((f) => !inPart.has(f.path)));
     await this.git.commit(root, this.gitDir ?? await this.git.gitDir(root), {
       message: req.message,
       amend: req.amend,
       files,
       signOff: req.signOff,
       author: req.author?.trim() || undefined,
+      partial,
     });
     return true;
+  }
+
+  /**
+   * The files to commit in part, as bytes of the working tree (its line ends, its BOM). Each must still be
+   * what its diff was made from, HEAD's version and the working text alike: otherwise the checked changes
+   * would be applied to another text.
+   */
+  private async partialFiles(root: string, parts: PartialContent[], files: FileEntry[]): Promise<PartialFile[]> {
+    const out: PartialFile[] = [];
+    for (const p of parts) {
+      const f = files.find((x) => x.path === p.path);
+      if (!f || (f.kind !== 'modified' && f.kind !== 'renamed')) throw new StalePartial(p.path);
+      const working = await this.workingText(root, f.path);
+      const head = await this.git.showHead(root, f.origPath ?? f.path, MAX_DIFF_BYTES);
+      if (!working || !head || textHash(editorText(working.text)) !== p.working
+        || textHash(editorText(new TextDecoder('utf-8').decode(head))) !== p.base) {
+        throw new StalePartial(f.path);
+      }
+      const text = Buffer.from(working.eol === '\n' ? p.content : p.content.replace(/\n/g, working.eol), 'utf8');
+      const bom = working.bom || await hasBom(path.join(root, f.path));
+      out.push({ path: f.path, content: bom ? Buffer.concat([UTF8_BOM, text]) : text });
+    }
+    return out;
   }
 
   async rollback(paths: string[]): Promise<void> {
