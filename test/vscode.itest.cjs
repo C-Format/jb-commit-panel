@@ -520,6 +520,51 @@ exports.run = async () => {
     await sleep(1000);
     check('…and Continue (nothing changed) finishes it', !fs.existsSync(path.join(ws, '.git', 'rebase-merge')) && subjects(2).join() === 'e2,e1',
       subjects(3));
+
+    // Update Project…, Pull…, Merge… (their forms) and the Git Branches popup. New commits reach the remote
+    // from another clone.
+    git('checkout', '-q', 'main');
+    git('reset', '-q', '--hard');
+    const elsewhere = `${ws}-elsewhere`;
+    cp.execFileSync('git', ['clone', '-q', remoteDir, elsewhere]);
+    const there = (...args) => cp.execFileSync('git', args, { cwd: elsewhere, encoding: 'utf8' });
+    there('config', 'user.email', 'itest@example.com');
+    there('config', 'user.name', 'Itest');
+    there('config', 'commit.gpgsign', 'false');
+    const pushThere = (file) => {
+      fs.writeFileSync(path.join(elsewhere, file), `${file}\n`);
+      there('add', '-A');
+      there('commit', '-q', '-m', `elsewhere ${file}`);
+      there('push', '-q', 'origin', 'HEAD:main');
+      return there('rev-parse', 'HEAD').trim();
+    };
+    const inHead = (hash) => cp.spawnSync('git', ['merge-base', '--is-ancestor', hash, 'HEAD'], { cwd: ws }).status === 0;
+    const parents = () => git('rev-list', '--parents', '-n', '1', 'HEAD').trim().split(' ').length - 1;
+    const up1 = pushThere('up1.txt');
+    await sleep(500);
+    const updateForm = await withForm('jbCommitPanel.updateProject', undefined, 'Update Project', { mode: 'merge' });
+    check('Update Project… asks Merge or Rebase in its form; Merge brings the new commits of the upstream', !!updateForm && inHead(up1),
+      [updateForm, subjects(3)]);
+    const up2 = pushThere('up2.txt');
+    const pullForm = await withForm('jbCommitPanel.pull', undefined, 'Pull to main',
+      { from: 'origin/main', rebase: true, ffOnly: false, noFf: false, squash: false, noCommit: false });
+    check('Pull… with --rebase puts the local commits on top of the pulled ones', !!pullForm && inHead(up2) && parents() === 1, [pullForm, subjects(3)]);
+    git('checkout', '-q', '-b', 'mg');
+    commitFile('mg.txt', 'mg work');
+    git('checkout', '-q', 'main');
+    await sleep(1000);
+    const mergeForm = await withForm('jbCommitPanel.merge', undefined, 'Merge into main',
+      { branch: 'mg', ffOnly: false, noFf: true, squash: false, noCommit: false, unrelated: false, message: 'Merge mg in' });
+    check('Merge… with --no-ff and a message makes that merge commit', !!mergeForm && subjects(1)[0] === 'Merge mg in' && parents() === 2,
+      [mergeForm, subjects(2), parents()]);
+    const popup = vscode.commands.executeCommand('jbCommitPanel.branches');
+    await sleep(1500);
+    await vscode.commands.executeCommand('workbench.action.acceptSelectedQuickOpenItem'); // the first item: Update Project…
+    await sleep(1500);
+    const fromPopup = dialogTab('Update Project');
+    await vscode.commands.executeCommand('jbCommitPanel.formDialog.ok', { mode: 'merge' });
+    await popup;
+    check('The Git Branches popup starts with Update Project…', !!fromPopup, labels());
   } catch (e) {
     check('no exceptions', false, String(e?.stack ?? e));
   } finally {

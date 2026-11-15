@@ -506,6 +506,7 @@ async function main() {
     messageHints();
     await smallThings();
     await rebaseEdit();
+    await branchTracking();
 
     // Parser edge cases.
     assert.deepEqual(parseStatus(''), []);
@@ -1167,6 +1168,51 @@ async function rebaseEdit(): Promise<void> {
       ['edit A', 'fixup B', `exec git commit --amend --only --allow-empty -F '/tmp/m'`]);
   } finally {
     fs.rmSync(repo, { recursive: true, force: true });
+  }
+}
+
+/** The branches popup's ↑ ↓: what a local branch has to push and to pull. */
+async function branchTracking(): Promise<void> {
+  const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'jbcp-track-')));
+  try {
+    const remote = path.join(base, 'remote.git');
+    const repo = path.join(base, 'repo');
+    const other = path.join(base, 'other');
+    execFileSync('git', ['init', '-q', '--bare', '-b', 'main', remote]);
+    fs.mkdirSync(repo);
+    const c = (...args: string[]) => sh(repo, ...args);
+    c('init', '-q', '-b', 'main');
+    c('config', 'user.email', 'test@example.com');
+    c('config', 'user.name', 'Test');
+    c('config', 'commit.gpgsign', 'false');
+    write(repo, 'a.txt', 'a\n');
+    c('add', '-A');
+    c('commit', '-q', '-m', 'base');
+    c('remote', 'add', 'origin', remote);
+    c('push', '-q', '-u', 'origin', 'main');
+    execFileSync('git', ['clone', '-q', remote, other]);
+    sh(other, 'config', 'user.email', 'test@example.com');
+    sh(other, 'config', 'user.name', 'Test');
+    sh(other, 'config', 'commit.gpgsign', 'false');
+    write(other, 'b.txt', 'b\n');
+    sh(other, 'add', '-A');
+    sh(other, 'commit', '-q', '-m', 'theirs');
+    sh(other, 'push', '-q', 'origin', 'main');
+    write(repo, 'c.txt', 'c\n');
+    c('add', '-A');
+    c('commit', '-q', '-m', 'ours one');
+    write(repo, 'd.txt', 'd\n');
+    c('add', '-A');
+    c('commit', '-q', '-m', 'ours two');
+    c('fetch', '-q', 'origin');
+    c('branch', '-q', 'plain');
+    const refs = await git.refs(repo);
+    const main = refs.local.find((b) => b.name === 'main');
+    assert.deepEqual({ ahead: main?.ahead, behind: main?.behind, upstream: main?.upstream }, { ahead: 2, behind: 1, upstream: 'origin/main' }, '↑2 ↓1');
+    const plain = refs.local.find((b) => b.name === 'plain');
+    assert.ok(plain && plain.ahead === undefined && plain.behind === undefined && !plain.upstream, 'no upstream: nothing');
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
   }
 }
 

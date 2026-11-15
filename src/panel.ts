@@ -17,8 +17,10 @@ import { StashController } from './stash';
 import { modalEditorsEnabled, ModalSize, openModalEditor } from './modal';
 import { PushDialog } from './push';
 import { FormDialog, MessageDialog, RebaseDialog } from './historyDialogs';
+import { BranchesPopup } from './branchesPopup';
 import { Patches } from './patches';
 import { Remotes } from './remotes';
+import { UpdateActions } from './updates';
 import { editorText, textHash } from './shared/hash';
 import { autosquashMessage } from './shared/messages';
 import type {
@@ -177,6 +179,8 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
   private head: { branch: string | null; short: string | null } = { branch: null, short: null };
   private merging = false;
   private operation: OperationState | null = null;
+  /** .git/SQUASH_MSG of a squash merge waiting for its commit, without comment lines. */
+  private squashMessage = '';
   private error?: string;
   private palette: SyntaxPalette = {};
   private readonly icons = new IconResolver();
@@ -214,6 +218,12 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
   readonly patches: Patches;
   /** Manage Remotes…, and the menu of a remote in the Branches pane. */
   readonly remotes: Remotes;
+  /** Update Project…, Pull…, Merge…. */
+  readonly updates: UpdateActions;
+  /** The Git Branches popup. */
+  readonly branches: BranchesPopup;
+  /** The current branch in the status bar, opening the Git Branches popup (jbCommitPanel.branchInStatusBar). */
+  private readonly branchItem: vscode.StatusBarItem;
 
   constructor(private readonly ctx: vscode.ExtensionContext) {
     this.dialogSize = new ModalSize(ctx.globalState, DIALOG_SIZE_KEY, DEFAULT_DIALOG_SIZE);
@@ -357,7 +367,46 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
         this.formDialog.window.closeModal();
       },
     });
+    this.updates = new UpdateActions({
+      git: () => this.git,
+      root: () => this.root,
+      repo: () => this.apiRepo(),
+      refresh: () => this.refresh(),
+      showLocalChanges: () => this.showTab('changes'),
+      resolveConflicts: () => this.conflicts.showAfterOperation(),
+      askForm: (title, q) => this.formDialog.ask(title, q),
+      state: ctx.workspaceState,
+      favorites: async () => (this.root ? this.log.favoritesOf(await this.git.refs(this.root)) : []),
+    });
+    this.branches = new BranchesPopup({
+      git: () => this.git,
+      root: () => this.root,
+      actions: this.actions,
+      updates: this.updates,
+      favorites: (refs) => this.log.favoritesOf(refs),
+      toggleFavorite: (ref) => this.log.toggleFavorite(ref),
+      commit: () => this.commitCommand(),
+      push: (branch) => this.pushDialog.show(branch),
+      compareWithCurrent: (t) => this.compareWithCurrent(t),
+      showWorkingTreeDiff: (rev, label) => this.showWorkingTreeDiff(rev, label),
+    });
+    this.branchItem = vscode.window.createStatusBarItem('jbCommitPanel.branch', vscode.StatusBarAlignment.Left, 1000);
+    this.branchItem.name = 'Git Branches (JB style)';
+    this.branchItem.command = 'jbCommitPanel.branches';
+    this.branchItem.tooltip = 'Git Branches';
     this.initialized = this.init();
+  }
+
+  /** The status bar item of the current branch, when the setting asks for it. */
+  private updateBranchItem(): void {
+    const on = vscode.workspace.getConfiguration('jbCommitPanel').get<boolean>('branchInStatusBar', false);
+    const name = this.head.branch ?? this.head.short;
+    if (!on || !this.root || !name) {
+      this.branchItem.hide();
+      return;
+    }
+    this.branchItem.text = `$(git-branch) ${name}`;
+    this.branchItem.show();
   }
 
   private apiRepo() {
@@ -381,6 +430,7 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
         if (e.affectsConfiguration(NON_MODAL_SETTING) && this.panelClient) {
           this.postTo(this.panelClient, { type: 'config', nonModalCommit: this.nonModal });
         }
+        if (e.affectsConfiguration('jbCommitPanel.branchInStatusBar')) this.updateBranchItem();
         if (e.affectsConfiguration('jbCommitPanel.commitMessage')) {
           for (const c of this.clients()) this.postTo(c, { type: 'messageRules', rules: messageRulesSetting() });
         }
@@ -563,6 +613,9 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
         case 'commitOptions':
           await this.checks.pick();
           break;
+        case 'updateProject':
+          await this.updates.updateProject();
+          break;
         case 'history':
           await this.pickFromHistory(client);
           break;
@@ -727,6 +780,10 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
       this.head = head;
       this.merging = this.gitDir ? await isInSequencerState(this.gitDir) : false;
       this.operation = this.gitDir ? await this.git.operationState(root, this.gitDir) : null;
+      // A squash merge (Merge… or Pull… with --squash) leaves its message for the commit, as JetBrains offers it.
+      this.squashMessage = this.gitDir
+        ? await fs.readFile(path.join(this.gitDir, 'SQUASH_MSG'), 'utf8').then((t) => t.split('\n').filter((l) => !l.startsWith('#')).join('\n').trim(), () => '')
+        : '';
       this.error = undefined;
     } catch (e) {
       this.files = [];
@@ -738,6 +795,7 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
 
   private postState(): void {
     for (const c of this.clients()) this.postStateTo(c);
+    this.updateBranchItem();
   }
 
   private postStateTo(client: Client): void {
@@ -1213,7 +1271,7 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
       push: dialog.push,
       // A merge commit starts from the message git prepared ("Merge branch …"), as in JetBrains.
       message: fixup ? autosquashMessage(fixup.kind, fixup.subject)
-        : draft.message || (this.operation?.kind === 'merge' ? this.operation.message ?? '' : ''),
+        : draft.message || (this.operation?.kind === 'merge' ? this.operation.message ?? '' : this.squashMessage),
       author: draft.author,
       prefs: this.ctx.globalState.get<DialogPrefs>(DIALOG_PREFS_KEY) ?? {},
       fixup,
@@ -1474,6 +1532,7 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
   }
 
   dispose(): void {
+    this.branchItem.dispose();
     if (this.refreshTimer) clearTimeout(this.refreshTimer);
     for (const c of this.clients()) if (c.liveDiffTimer) clearTimeout(c.liveDiffTimer);
     this.dialog?.panel.dispose();

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.23.0
+
+- **Git Branches** popup (the branch icon in the panel's title, the command palette, optionally the branch in the status bar: `jbCommitPanel.branchInStatusBar`): Update Project…, Commit…, Push…, New Branch…, Checkout Tag or Revision…; local and remote branches and tags, favorites first with ★ to toggle, ↑ ↓ for the commits to push and to pull; each branch with its actions.
+- **Update Project…** (⌘T in the Git panel): merge or rebase, remembered.
+- **Pull…** and **Merge…** dialogs with git's options (`--rebase`, `--ff-only`, `--no-ff`, `--squash`, `--no-commit`, …).
+- After a squash merge the commit dialog starts with the message git prepared.
+
 ## 0.22.0
 
 - Interactive Rebase: **Edit** (E) stops the rebase after a commit to change it. The bar above Local Changes says where it stopped; **Continue** asks, then puts your changes into that commit and goes on.

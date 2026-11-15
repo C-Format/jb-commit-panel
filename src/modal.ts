@@ -65,7 +65,8 @@ export interface ModalWindowOptions {
   viewType: string;
   /** The "file" the custom editor is opened for (no file provider needed). */
   uri: vscode.Uri;
-  size: ModalSize;
+  /** The size a new window opens at, and where a size the user drags it to is kept (if at all). */
+  size: Pick<ModalSize, 'get' | 'remember'>;
   webviewOptions(): vscode.WebviewOptions;
   html(webview: vscode.Webview): string;
   /** The webview has loaded (or the window is shown again): send it what it shows. */

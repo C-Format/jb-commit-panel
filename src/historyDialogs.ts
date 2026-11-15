@@ -17,7 +17,8 @@ interface AskOptions<Q, A> {
   uri: vscode.Uri;
   kind: ViewKind;
   sizeKey: string;
-  size: Size;
+  /** The size it opens at (and the user's size, kept); or the size for a question, nothing kept. */
+  size: Size | ((question: Q) => Size);
   /** What the webview shows for a question. */
   init(question: Q): ToWebview;
   /** The answer in a message from the webview (undefined: the message isn't one). */
@@ -33,7 +34,9 @@ class AskWindow<Q, A> implements vscode.Disposable {
     this.window = new ModalWindow({
       viewType: o.viewType,
       uri: o.uri,
-      size: new ModalSize(host.globalState, o.sizeKey, o.size),
+      size: typeof o.size === 'function'
+        ? { get: () => (o.size as (q: Q) => Size)(this.pending!.question), remember: async () => {} }
+        : new ModalSize(host.globalState, o.sizeKey, o.size),
       webviewOptions: () => host.webviewOptions(),
       html: (webview) => host.html(webview, o.kind),
       onReady: () => {
@@ -129,9 +132,27 @@ export class FormDialog extends AskWindow<FormQuestion, FormValues> {
       uri: vscode.Uri.from({ scheme: 'jbcp-form', path: '/Form' }),
       kind: 'form',
       sizeKey: 'jbCommitPanel.formDialogSize',
-      size: { width: 560, height: 270 },
+      size: (q) => FormDialog.sizeOf(q),
       init: (q) => ({ type: 'formInit', ...q }),
       answer: (m) => (m.type === 'formOk' ? m.values : undefined),
     });
+  }
+
+  /** As big as its fields need (JetBrains' dialogs fit their content): rows of fixed height, the longest label. */
+  static sizeOf(q: FormQuestion): Size {
+    let height = 12 + (q.hint ? 30 : 0);
+    let chars = (q.hint ?? '').length;
+    for (const f of q.fields) {
+      if (f.kind === 'choice') {
+        height += (f.label ? 30 : 0) + f.options.length * 30;
+        chars = Math.max(chars, ...f.options.map((o) => o.label.length + 3));
+      } else {
+        height += f.kind === 'check' ? 30 : 36;
+        chars = Math.max(chars, f.label.length + (f.kind === 'check' ? 3 : 24));
+      }
+    }
+    // The buttons, some air, VS Code's title bar of the modal window.
+    height += 50 + 24 + 35;
+    return { width: Math.round(Math.min(760, Math.max(520, chars * 7.4 + 70))), height: Math.max(200, height) };
   }
 }

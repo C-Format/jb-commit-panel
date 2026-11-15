@@ -132,14 +132,14 @@ export class GitLog {
       const git = this.host.git();
       const [refs, signature, remotes] = await Promise.all([git.refs(root), this.refsSignature(root), git.remotes(root)]);
       this.signature ??= signature;
-      this.host.post({ type: 'logRefs', refs: { ...refs, favorites: this.favorites(refs), remotes } });
+      this.host.post({ type: 'logRefs', refs: { ...refs, favorites: this.favoritesOf(refs), remotes } });
     } catch (e) {
       console.warn(`[jb-commit-panel] refs: ${errorText(e)}`);
     }
   }
 
   /** The favorite branches: the ones the user marked, or master and main (and theirs on the remotes). */
-  private favorites(refs: RefsInfo): string[] {
+  favoritesOf(refs: RefsInfo): string[] {
     const saved = this.host.state.get<string[]>(FAVORITES_KEY);
     if (saved) return saved;
     return [...refs.local.map((b) => b.name).filter((n) => /^(master|main)$/.test(n)),
@@ -150,7 +150,7 @@ export class GitLog {
   async toggleFavorite(ref: string): Promise<void> {
     const root = this.host.root();
     if (!root || !ref || ref === 'HEAD') return;
-    const list = new Set(this.favorites(await this.host.git().refs(root)));
+    const list = new Set(this.favoritesOf(await this.host.git().refs(root)));
     if (!list.delete(ref)) list.add(ref);
     await this.host.state.update(FAVORITES_KEY, [...list]);
     await this.sendRefs();

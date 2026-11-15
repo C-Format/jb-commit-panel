@@ -2,7 +2,7 @@
   "name": "jb-commit-panel",
   "displayName": "JB Commit Panel",
   "description": "JetBrains-style Git tool window: Local Changes with the diff in the panel, Commit Changes and Push Commits dialogs, Stash, and a Log with the commit graph, branches and filters.",
-  "version": "0.22.0",
+  "version": "0.23.0",
   "publisher": "DrFormat",
   "license": "MIT",
   "icon": "resources/icon.png",
@@ -105,6 +105,11 @@
           "type": "boolean",
           "default": false,
           "markdownDescription": "Use non-modal commit interface: keep the commit message form and file checkboxes in the **Local Changes** panel. When off, **Commit File…** in the context menu, the Commit toolbar button and `⌘K` open the **Commit Changes** dialog, like JetBrains IDEs with the modal commit interface."
+        },
+        "jbCommitPanel.branchInStatusBar": {
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "Show the current branch in the status bar; a click opens the **Git Branches** popup, like the branch widget of JetBrains IDEs. VS Code shows its own branch there too: hide that one with a right-click on it if you like."
         },
         "jbCommitPanel.commitMessage.subjectLength": {
           "type": "integer",
@@ -214,6 +219,10 @@
       { "command": "jbCommitPanel.applyPatch", "title": "Apply Patch…", "category": "JB Commit Panel" },
       { "command": "jbCommitPanel.applyPatchFromClipboard", "title": "Apply Patch from Clipboard…", "category": "JB Commit Panel" },
       { "command": "jbCommitPanel.manageRemotes", "title": "Manage Remotes…", "category": "JB Commit Panel" },
+      { "command": "jbCommitPanel.branches", "title": "Branches…", "category": "JB Commit Panel", "icon": "$(git-branch)" },
+      { "command": "jbCommitPanel.updateProject", "title": "Update Project…", "category": "JB Commit Panel" },
+      { "command": "jbCommitPanel.pull", "title": "Pull…", "category": "JB Commit Panel" },
+      { "command": "jbCommitPanel.merge", "title": "Merge…", "category": "JB Commit Panel" },
       { "command": "jbCommitPanel.remote.fetch", "title": "Fetch" },
       { "command": "jbCommitPanel.remote.edit", "title": "Edit Remote…" },
       { "command": "jbCommitPanel.remote.remove", "title": "Remove Remote…" },
@@ -346,7 +355,11 @@
         { "command": "jbCommitPanel.localHistory.label", "group": "1_history@2" }
       ],
       "view/title": [
-        { "command": "jbCommitPanel.refresh", "when": "view == jbCommitPanel.localChanges", "group": "navigation" },
+        { "command": "jbCommitPanel.branches", "when": "view == jbCommitPanel.localChanges", "group": "navigation@0" },
+        { "command": "jbCommitPanel.refresh", "when": "view == jbCommitPanel.localChanges", "group": "navigation@1" },
+        { "command": "jbCommitPanel.updateProject", "when": "view == jbCommitPanel.localChanges", "group": "0_git@1" },
+        { "command": "jbCommitPanel.pull", "when": "view == jbCommitPanel.localChanges", "group": "0_git@2" },
+        { "command": "jbCommitPanel.merge", "when": "view == jbCommitPanel.localChanges", "group": "0_git@3" },
         { "command": "jbCommitPanel.applyPatch", "when": "view == jbCommitPanel.localChanges", "group": "1_patch@1" },
         { "command": "jbCommitPanel.applyPatchFromClipboard", "when": "view == jbCommitPanel.localChanges", "group": "1_patch@2" },
         { "command": "jbCommitPanel.manageRemotes", "when": "view == jbCommitPanel.localChanges", "group": "2_remotes@1" },

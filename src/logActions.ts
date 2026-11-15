@@ -370,6 +370,11 @@ export class LogActions {
     await this.run(`Tagging ${tag}…`, (r, g) => g.createTag(r, tag, hash), `Created tag ${tag}`);
   }
 
+  /** Checkout Tag or Revision… (the branches popup): HEAD detached at it, as JetBrains does without asking. */
+  async checkoutDetachedRef(ref: string): Promise<void> {
+    await this.run(`Checking out ${ref}…`, (r, g) => g.checkoutDetached(r, ref), `Checked out ${ref}`);
+  }
+
   // ------------------------------------------------------------ tags (the Tags of the Branches pane)
 
   /** Checkout of a tag: its commit, HEAD detached (asked first, as Checkout Revision). */

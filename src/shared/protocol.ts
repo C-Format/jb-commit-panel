@@ -138,6 +138,9 @@ export interface BranchRef {
   name: string;
   hash: string;
   upstream?: string;
+  /** Local branch: commits it has that its upstream doesn't (to push), and the other way (to pull). */
+  ahead?: number;
+  behind?: number;
 }
 
 export interface RefsInfo {
@@ -161,7 +164,15 @@ export type FormField =
     /** Checkboxes that don't apply while this field has text. */
     disables?: string[];
   }
-  | { kind: 'check'; id: string; label: string; checked?: boolean; title?: string };
+  | {
+    kind: 'check'; id: string; label: string; checked?: boolean; title?: string;
+    /** Options that don't go with this one: unchecked and off while it is checked (Pull: --rebase and --no-ff). */
+    conflicts?: string[];
+  }
+  /** One of several options (radio buttons), under its label as a group title. */
+  | { kind: 'choice'; id: string; label?: string; value: string; options: Array<{ value: string; label: string }> }
+  /** A drop-down list. */
+  | { kind: 'select'; id: string; label: string; value?: string; options: Array<{ value: string; label: string }> };
 
 export type FormValues = Record<string, string | boolean>;
 
@@ -509,6 +520,8 @@ export type FromWebview =
   | { type: 'openCommit'; paths: string[]; push: boolean }
   /** The ⚙ of the panel's commit form: Commit Checks to pick. */
   | { type: 'commitOptions' }
+  /** ⌘T in the Git panel: Update Project…, as in JetBrains. */
+  | { type: 'updateProject' }
   // Commit dialog
   | { type: 'draft'; message: string; author: string }
   | { type: 'prefs'; prefs: DialogPrefs }

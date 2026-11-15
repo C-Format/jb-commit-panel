@@ -61,6 +61,14 @@ Prefer the commit form inside the panel? Turn on **Use non-modal commit interfac
 
 **Push All up to Here…** (right-click a commit of the current branch in the Log) opens the same dialog for the commits up to that one: the newer ones stay local.
 
+## Branches, Update Project, Pull, Merge
+
+**Branches…** (the branch icon in the panel's title, the command palette) opens the **Git Branches** popup, as in JetBrains IDEs: Update Project…, Commit…, Push…, New Branch… and Checkout Tag or Revision… on top, then the local and remote branches and the tags. Favorites come first; ★ on a row marks or unmarks one. A local branch shows ↑ and ↓ for the commits it has to push and to pull. Type to search; Enter on a branch shows what to do with it: Checkout, New Branch from…, Checkout and Rebase onto…, Compare with…, Show Diff with Working Tree, Rebase … onto…, Merge … into…, Pull into … Using Merge or Using Rebase (a remote branch), Update, Push…, Rename…, Delete. To have the current branch in the status bar open this popup, turn on `jbCommitPanel.branchInStatusBar`.
+
+**Update Project…** (⌘T in the Git panel, the panel's "…" menu, the popup) brings in the new commits of the current branch's upstream: merge them into it, or rebase it on top of them. The choice is remembered. Your local changes are put aside meanwhile and come back.
+
+**Pull…** and **Merge…** (the panel's "…" menu, the command palette) open their dialogs: the branch, and the options of `git pull` and `git merge`: `--rebase`, `--ff-only`, `--no-ff`, `--squash`, `--no-commit` (and for a merge `--allow-unrelated-histories` and a commit message). Options that don't go together turn each other off. After a squash merge the commit dialog starts with the message git prepared.
+
 ## Log
 
 - Branches on the left: HEAD (Current Branch), Local, Remote and Tags, with a "Branch or tag" search. Click a branch or a tag to jump to its commit, double-click it to see only its history. Favorite branches have a ★ (master and main at first): mark and unmark them with ★ on the toolbar or in the context menu.
@@ -115,6 +123,7 @@ On Windows and Linux use Ctrl instead of ⌘ and Alt instead of ⌥.
 | Anywhere except the text editor | ⇧⌘K | Push…: the Push Commits dialog |
 | Git panel | ⌘K | Commit…: the dialog with the selected files |
 | Git panel | ⌥⌘K | The same, with Commit and Push… as the default button |
+| Git panel | ⌘T | Update Project… |
 | Changes list | ↑ ↓ ← → | Move, collapse, expand |
 | Changes list | Shift+↑ ↓, ⌘A | Extend the selection, select all |
 | Changes list | Space | Check or uncheck (in the dialog and in the non-modal mode) |
@@ -141,7 +150,7 @@ On Windows and Linux use Ctrl instead of ⌘ and Alt instead of ⌥.
 | Branches | Delete | Delete the branch |
 | Diff window | Esc | Close |
 | Edit Commit Message | ⌘Enter, Esc | OK, Cancel |
-| Interactive Rebase | P, R, S, F, D (Delete) | Pick, Reword, Squash, Fixup, Drop |
+| Interactive Rebase | P, E, R, S, F, D (Delete) | Pick, Edit, Reword, Squash, Fixup, Drop |
 | Interactive Rebase | ⌥↑ ⌥↓ | Move the selected commits |
 | Interactive Rebase | ⌘Enter, Esc | Start Rebasing, Cancel |
 | Conflicts | Enter, double-click | Merge… the focused file |

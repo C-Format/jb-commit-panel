@@ -382,6 +382,11 @@ export function startPanel(): void {
       e.preventDefault();
       e.stopPropagation();
       commitAction(e.altKey);
+    } else if (primaryMod(e) && !e.shiftKey && !e.altKey && e.code === 'KeyT') {
+      // ⌘T: Update Project…, as in JetBrains (VS Code's Go to Symbol stays everywhere else).
+      e.preventDefault();
+      e.stopPropagation();
+      post({ type: 'updateProject' });
     } else if (e.key === 'F4' && document.activeElement !== tree.el && diff.path) {
       e.preventDefault();
       diff.openSource();

@@ -1598,6 +1598,56 @@ try {
     && r.oksAfterButton === 3, r);
   check('form: Esc cancels', r.cancel === 1, r.cancel);
 
+  // ------------------------------------------------------------ form dialogs: Update Project (radio buttons), Pull (a list, options that exclude each other)
+  await open('form-update', 560, 270);
+  await evaluate(helpers);
+  r = await evaluate(`(async () => {
+    await wait(100);
+    const radios = () => [...document.querySelectorAll('#fFields .form-radio')];
+    const states = () => radios().map((x) => x.getAttribute('aria-checked')).join();
+    const init = { group: document.querySelector('#fFields .form-group')?.textContent, states: states(), focused: document.activeElement === radios()[0] };
+    radios()[1].click();
+    const clicked = states();
+    key(radios()[1], { key: 'ArrowUp' });
+    const arrowed = { states: states(), focused: document.activeElement === radios()[0] };
+    key(radios()[0], { key: 'ArrowDown' });
+    key(document.activeElement, { key: 'Enter' });
+    return { init, clicked, arrowed, values: sent('formOk').at(-1)?.values };
+  })()`);
+  check('form: a choice shows its title and the chosen option, focused', r.init.group === 'Update Type' && r.init.states === 'true,false' && r.init.focused, r.init);
+  check('form: a click chooses another option, the arrows move the choice', r.clicked === 'false,true' && r.arrowed.states === 'true,false' && r.arrowed.focused, r);
+  check('form: OK gives the chosen value', JSON.stringify(r.values) === '{"mode":"rebase"}', r.values);
+
+  await open('form-pull', 620, 330);
+  await evaluate(helpers);
+  r = await evaluate(`(async () => {
+    await wait(100);
+    const opt = (id) => document.querySelector('#fFields .form-check[data-id="' + id + '"]');
+    const on = (id) => opt(id).getAttribute('aria-checked') === 'true';
+    const off = (id) => opt(id).classList.contains('disabled');
+    const select = document.querySelector('#fFields select');
+    const init = { value: select.value, options: select.options.length, focused: document.activeElement === select };
+    opt('noFf').click();
+    const noFf = { ffOnly: off('ffOnly'), squash: off('squash'), rebase: off('rebase'), noCommit: off('noCommit') };
+    opt('noFf').click();
+    opt('rebase').click();
+    const rebase = { noFf: off('noFf'), noCommit: off('noCommit'), ffOnly: off('ffOnly') };
+    opt('noCommit').click(); // off: nothing happens
+    const ignored = on('noCommit');
+    opt('rebase').click();
+    opt('squash').click();
+    opt('noCommit').click();
+    select.value = 'origin/feature/log';
+    select.dispatchEvent(new Event('change'));
+    key(document.getElementById('fOk'), { key: 'Enter', metaKey: true });
+    return { init, noFf, rebase, ignored, values: sent('formOk').at(-1)?.values };
+  })()`);
+  check('form: a list with its value chosen, focused first', r.init.value === 'origin/master' && r.init.options === 2 && r.init.focused, r.init);
+  check('form: --no-ff turns off the options it doesn\'t go with, but not --no-commit', r.noFf.ffOnly && r.noFf.squash && r.noFf.rebase && !r.noFf.noCommit, r.noFf);
+  check('form: --rebase turns off the merge options; a click on one of them does nothing', r.rebase.noFf && r.rebase.noCommit && r.rebase.ffOnly && !r.ignored, r);
+  check('form: OK gives the list\'s value and the options as set', JSON.stringify(r.values)
+    === JSON.stringify({ from: 'origin/feature/log', rebase: false, ffOnly: false, noFf: false, squash: true, noCommit: true }), r.values);
+
   // ------------------------------------------------------------ Conflicts dialog
   await open('conflicts', 800, 460);
   await evaluate(helpers);

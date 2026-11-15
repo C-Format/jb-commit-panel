@@ -161,6 +161,11 @@ export function activate(ctx: vscode.ExtensionContext): void {
     cmd('jbCommitPanel.tag.checkout', (b: BranchTarget) => b?.ref && view.actions.checkoutTag(b.ref)),
     cmd('jbCommitPanel.tag.push', (b: BranchTarget) => b?.ref && view.actions.pushTag(b.ref)),
     cmd('jbCommitPanel.tag.delete', (b: BranchTarget) => b?.ref && view.actions.deleteTag(b.ref)),
+    // The Git Branches popup; Update Project…, Pull…, Merge… (panel menu, palette).
+    cmd('jbCommitPanel.branches', () => view.branches.show()),
+    cmd('jbCommitPanel.updateProject', () => view.updates.updateProject()),
+    cmd('jbCommitPanel.pull', () => view.updates.pull()),
+    cmd('jbCommitPanel.merge', () => view.updates.merge()),
     // Remotes: Manage Remotes… (panel menu, palette) and the menu of a remote in the Branches pane.
     cmd('jbCommitPanel.manageRemotes', () => view.remotes.manage()),
     cmd('jbCommitPanel.remote.fetch', (r: RemoteContext) => r?.remote && view.remotes.fetch(r.remote)),

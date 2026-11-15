@@ -1047,7 +1047,32 @@ body[data-view="message"], body[data-view="rebase"] {
 }
 .form-input:focus { border-color: var(--vscode-focusBorder); }
 .form-input::placeholder { color: var(--vscode-input-placeholderForeground); }
-.form-check { grid-column: 1 / -1; justify-self: start; }
+.form-check, .form-radio { grid-column: 1 / -1; justify-self: start; }
+.form-radio { margin-left: 2px; }
+/* A group of radio buttons under its title, like JetBrains' "Update Type". */
+.form-group { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+.form-group::after { content: ''; flex: 1; height: 1px; background: var(--border); }
+select.form-input { padding: 0 4px; }
+.radio {
+  position: relative;
+  width: 14px;
+  height: 14px;
+  flex: none;
+  border-radius: 50%;
+  border: 1px solid var(--vscode-checkbox-border, var(--vscode-input-border, #6f737a));
+  background: var(--vscode-checkbox-background, transparent);
+}
+.radio.on { border-color: var(--accent); background: var(--accent); }
+.radio.on::after {
+  content: '';
+  position: absolute;
+  left: 4px;
+  top: 4px;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--accent-fg);
+}
 
 .rb { height: 100%; display: flex; flex-direction: column; padding: 6px 16px 0; }
 .rb-toolbar { flex: none; display: flex; align-items: center; gap: 2px; height: 34px; }

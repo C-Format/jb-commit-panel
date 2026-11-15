@@ -395,6 +395,35 @@ ${o.script ? `window.addEventListener('load', () => setTimeout(() => { ${o.scrip
     init: { type: 'messageInit', hint: `${commits[2].hash.slice(0, 8)}  ${commits[2].subject}`, message: `${commits[2].subject}\n\nТело сообщения.` },
   });
   page('rebase', { view: 'rebase', init: { type: 'rebaseInit', commits: rebaseCommits, from: rebaseCommits[4].hash } });
+  // Update Project: Merge or Rebase (radio buttons).
+  page('form-update', {
+    view: 'form',
+    init: {
+      type: 'formInit', hint: 'master ← origin/master', ok: 'Update',
+      fields: [{
+        kind: 'choice', id: 'mode', label: 'Update Type', value: 'merge',
+        options: [
+          { value: 'merge', label: 'Merge incoming changes into the current branch' },
+          { value: 'rebase', label: 'Rebase the current branch on top of incoming changes' },
+        ],
+      }],
+    },
+  });
+  // Pull: a remote branch to pull from and git pull's options, some of which don't go together.
+  page('form-pull', {
+    view: 'form',
+    init: {
+      type: 'formInit', ok: 'Pull',
+      fields: [
+        { kind: 'select', id: 'from', label: 'Pull from:', value: 'origin/master', options: ['origin/feature/log', 'origin/master'].map((v) => ({ value: v, label: v })) },
+        { kind: 'check', id: 'rebase', label: 'Rebase incoming changes on top of the current branch (--rebase)', conflicts: ['ffOnly', 'noFf', 'squash', 'noCommit'] },
+        { kind: 'check', id: 'ffOnly', label: 'Fast-forward only (--ff-only)', conflicts: ['rebase', 'noFf', 'squash'] },
+        { kind: 'check', id: 'noFf', label: 'Create a merge commit even if a fast-forward is possible (--no-ff)', conflicts: ['rebase', 'ffOnly', 'squash'] },
+        { kind: 'check', id: 'squash', label: 'Create a single commit instead of doing a merge (--squash)', conflicts: ['rebase', 'ffOnly', 'noFf'] },
+        { kind: 'check', id: 'noCommit', label: 'Do not commit the merge (--no-commit)', conflicts: ['rebase'] },
+      ],
+    },
+  });
   // A small form dialog: Unstash Changes (a new branch name turns Pop stash and Reinstate index off).
   page('form', {
     view: 'form',

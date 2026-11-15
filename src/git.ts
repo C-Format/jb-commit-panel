@@ -217,16 +217,21 @@ export class Git {
   /** Branches and tags for the Branches pane and the ref labels. */
   async refs(root: string): Promise<RefsInfo> {
     const out = await this.text(root, [
-      'for-each-ref', '--format=%(refname)%00%(objectname)%00%(*objectname)%00%(symref)%00%(upstream:short)',
+      'for-each-ref', '--format=%(refname)%00%(objectname)%00%(*objectname)%00%(symref)%00%(upstream:short)%00%(upstream:track,nobracket)',
       'refs/heads', 'refs/remotes', 'refs/tags',
     ]);
     const info: RefsInfo = { head: { branch: null, hash: null }, local: [], remote: [], tags: [] };
     for (const line of out.split('\n')) {
       if (!line) continue;
-      const [refname, hash, peeled, symref, upstream] = line.split('\0');
+      const [refname, hash, peeled, symref, upstream, track] = line.split('\0');
       if (symref) continue; // origin/HEAD
       if (refname.startsWith('refs/heads/')) {
-        info.local.push({ name: refname.slice(11), hash, upstream: upstream || undefined });
+        // "ahead 2, behind 1": the commits to push and to pull (JetBrains' ↑ and ↓ in the branches popup).
+        const ahead = Number(/ahead (\d+)/.exec(track ?? '')?.[1] ?? 0);
+        const behind = Number(/behind (\d+)/.exec(track ?? '')?.[1] ?? 0);
+        info.local.push({
+          name: refname.slice(11), hash, upstream: upstream || undefined, ...(ahead ? { ahead } : {}), ...(behind ? { behind } : {}),
+        });
       } else if (refname.startsWith('refs/remotes/')) {
         info.remote.push({ name: refname.slice(13), hash });
       } else if (refname.startsWith('refs/tags/')) {

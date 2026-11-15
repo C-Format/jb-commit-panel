@@ -19,52 +19,92 @@ export function startFormDialog(): void {
 
   let fields: FormField[] = [];
   const textOf = (id: string) => document.querySelector<HTMLInputElement>(`#fFields input[data-id="${id}"]`);
-  const checkOf = (id: string) => document.querySelector<HTMLElement>(`#fFields .opt[data-id="${id}"]`);
+  const selectOf = (id: string) => document.querySelector<HTMLSelectElement>(`#fFields select[data-id="${id}"]`);
+  const checkOf = (id: string) => document.querySelector<HTMLElement>(`#fFields .form-check[data-id="${id}"]`);
+  const radiosOf = (id: string) => [...document.querySelectorAll<HTMLElement>(`#fFields .form-radio[data-id="${id}"]`)];
   const status = (text: string) => {
     $('fStatus').textContent = text;
     $('fStatus').title = text;
   };
 
+  function fieldHtml(f: FormField): string {
+    switch (f.kind) {
+      case 'text':
+        return `<label class="form-label" for="f-${attr(f.id)}">${esc(f.label)}</label>`
+          + `<input class="form-input" id="f-${attr(f.id)}" data-id="${attr(f.id)}" type="text" spellcheck="false" autocomplete="off"`
+          + ` value="${attr(f.value ?? '')}" placeholder="${attr(f.placeholder ?? '')}">`;
+      case 'select':
+        return `<label class="form-label" for="f-${attr(f.id)}">${esc(f.label)}</label>`
+          + `<select class="form-input" id="f-${attr(f.id)}" data-id="${attr(f.id)}">`
+          + f.options.map((o) => `<option value="${attr(o.value)}"${o.value === f.value ? ' selected' : ''}>${esc(o.label)}</option>`).join('')
+          + '</select>';
+      case 'choice':
+        return (f.label ? `<div class="form-group">${esc(f.label)}</div>` : '')
+          + f.options.map((o) => `<span class="opt form-radio" data-id="${attr(f.id)}" data-value="${attr(o.value)}" tabindex="0" role="radio"`
+            + ` aria-checked="${o.value === f.value}"><span class="radio ${o.value === f.value ? 'on' : 'off'}"></span>${esc(o.label)}</span>`).join('');
+      default:
+        return `<span class="opt form-check" data-id="${attr(f.id)}" tabindex="0" role="checkbox" aria-checked="${!!f.checked}"`
+          + `${f.title ? ` title="${attr(f.title)}"` : ''}><span class="check ${f.checked ? 'on' : 'off'}"></span>${esc(f.label)}</span>`;
+    }
+  }
+
   function render(m: Extract<ToWebview, { type: 'formInit' }>): void {
     fields = m.fields;
     $('fHint').textContent = m.hint ?? '';
     $('fHint').hidden = !m.hint;
-    $('fFields').innerHTML = fields.map((f) => (f.kind === 'text'
-      ? `<label class="form-label" for="f-${attr(f.id)}">${esc(f.label)}</label>`
-        + `<input class="form-input" id="f-${attr(f.id)}" data-id="${attr(f.id)}" type="text" spellcheck="false" autocomplete="off"`
-        + ` value="${attr(f.value ?? '')}" placeholder="${attr(f.placeholder ?? '')}">`
-      : `<span class="opt form-check${f.checked ? ' on' : ''}" data-id="${attr(f.id)}" tabindex="0" role="checkbox" aria-checked="${!!f.checked}"`
-        + `${f.title ? ` title="${attr(f.title)}"` : ''}><span class="check ${f.checked ? 'on' : 'off'}"></span>${esc(f.label)}</span>`)).join('');
+    $('fFields').innerHTML = fields.map(fieldHtml).join('');
     $('fOk').textContent = m.ok;
     status(m.error ?? '');
     for (const el of document.querySelectorAll<HTMLElement>('#fFields .opt')) {
       el.addEventListener('click', () => toggle(el));
     }
-    for (const el of document.querySelectorAll<HTMLInputElement>('#fFields input')) {
-      el.addEventListener('input', () => {
+    for (const el of document.querySelectorAll<HTMLInputElement | HTMLSelectElement>('#fFields input, #fFields select')) {
+      el.addEventListener(el instanceof HTMLSelectElement ? 'change' : 'input', () => {
         status('');
         sync();
       });
     }
     sync();
-    const first = document.querySelector<HTMLElement>('#fFields input, #fFields .opt');
+    const first = document.querySelector<HTMLElement>('#fFields input, #fFields select, #fFields .form-radio[aria-checked="true"], #fFields .opt');
     first?.focus();
     if (first instanceof HTMLInputElement) first.select();
   }
 
+  /** A click or Space: a checkbox flips, a radio button is chosen. */
   function toggle(el: HTMLElement): void {
     if (el.classList.contains('disabled')) return;
-    const on = el.getAttribute('aria-checked') !== 'true';
-    el.setAttribute('aria-checked', String(on));
-    el.querySelector('.check')!.className = `check ${on ? 'on' : 'off'}`;
+    if (el.classList.contains('form-radio')) {
+      for (const r of radiosOf(el.dataset.id!)) setOn(r, r === el);
+    } else {
+      setOn(el, el.getAttribute('aria-checked') !== 'true');
+    }
+    sync();
   }
 
-  /** Checkboxes that don't apply while a text field has text (Unstash: a new branch pops and reinstates by itself). */
+  function setOn(el: HTMLElement, on: boolean): void {
+    el.setAttribute('aria-checked', String(on));
+    const mark = el.querySelector('.check, .radio')!;
+    mark.className = `${mark.classList.contains('radio') ? 'radio' : 'check'} ${on ? 'on' : 'off'}`;
+  }
+
+  /**
+   * Checkboxes that don't apply now are off: while a text field has text (Unstash: a new branch pops and
+   * reinstates by itself), or while an option they don't go with is checked (Pull: --rebase and --no-ff).
+   */
   function sync(): void {
+    const off = new Set<string>();
     for (const f of fields) {
-      if (f.kind !== 'text' || !f.disables?.length) continue;
-      const off = !!textOf(f.id)?.value.trim();
-      for (const id of f.disables) checkOf(id)?.classList.toggle('disabled', off);
+      if (f.kind === 'text' && f.disables?.length && textOf(f.id)?.value.trim()) f.disables.forEach((id) => off.add(id));
+      if (f.kind === 'check' && f.conflicts?.length && checkOf(f.id)?.getAttribute('aria-checked') === 'true') {
+        f.conflicts.forEach((id) => off.add(id));
+      }
+    }
+    for (const f of fields) {
+      if (f.kind !== 'check') continue;
+      const el = checkOf(f.id);
+      if (!el) continue;
+      el.classList.toggle('disabled', off.has(f.id));
+      if (off.has(f.id) && f.conflicts?.length && el.getAttribute('aria-checked') === 'true') setOn(el, false);
     }
   }
 
@@ -79,6 +119,10 @@ export function startFormDialog(): void {
           input.focus();
           return;
         }
+      } else if (f.kind === 'select') {
+        values[f.id] = selectOf(f.id)?.value ?? '';
+      } else if (f.kind === 'choice') {
+        values[f.id] = radiosOf(f.id).find((r) => r.getAttribute('aria-checked') === 'true')?.dataset.value ?? f.value;
       } else {
         const el = checkOf(f.id)!;
         values[f.id] = !el.classList.contains('disabled') && el.getAttribute('aria-checked') === 'true';
@@ -102,6 +146,13 @@ export function startFormDialog(): void {
     } else if (e.key === ' ' && target.classList.contains('opt')) {
       e.preventDefault();
       toggle(target);
+    } else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && target.classList.contains('form-radio')) {
+      // Radio buttons: the arrows choose the next one, as in a JetBrains dialog.
+      e.preventDefault();
+      const group = radiosOf(target.dataset.id!);
+      const next = group[(group.indexOf(target) + (e.key === 'ArrowDown' ? 1 : group.length - 1)) % group.length];
+      toggle(next);
+      next.focus();
     }
   });
 
