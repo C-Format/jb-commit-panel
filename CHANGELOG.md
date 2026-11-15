@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.20.0
+
+- **Commit Checks** in the Commit Changes dialog, as in JetBrains IDEs: **Reformat code** (the changed lines), **Optimize imports**, **Cleanup** (Fix All), **Analyze code** (errors in the files and warnings in the changed lines, from the Problems) and **Check TODO** (TODO and FIXME in the changed lines). When something is found, **Review** lists it and **Commit Anyway** commits. Off until turned on, kept per workspace; in the non-modal form the ⚙ next to Amend picks them.
+- **Commit message hints**: a wavy underline where the subject or a body line is longer than 72 characters, or the body starts right below the subject, and the right margin. In the commit dialog, the non-modal form, Edit Commit Message and Interactive Rebase. Settings: `jbCommitPanel.commitMessage.subjectLength`, `bodyLength`, `blankLine`.
+
 ## 0.19.0
 
 - **Partial commit**, as in JetBrains IDEs: the diff in the Commit Changes dialog has a checkbox at each change of a modified file. Unchecked changes are left out of the commit and stay in your file as local changes; the file then shows as checked in part. The file itself isn't touched, and what is staged for other files stays staged.

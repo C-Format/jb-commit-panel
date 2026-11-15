@@ -12,12 +12,25 @@ A JetBrains-style **Git** tool window for VS Code: **Local Changes** with the di
 The **Commit Changes** dialog opens above the whole window. Drag it by its title and resize it; next time it opens at the same size. It has:
 
 - the files, with checkboxes;
-- the commit message, with message history (🕓);
+- the commit message, with message history (🕓) and hints;
 - Author, Amend commit and Sign-off commit;
+- Commit Checks;
 - the diff, with a checkbox at each change of a modified file;
 - Cancel and Commit ∨ (Commit and Push… is in its menu: it commits, then opens the Push dialog).
 
 Exactly the checked files are committed, whatever is staged in the index.
+
+**Commit message hints**, like JetBrains' commit message inspections: a wavy underline where the subject line (the first line) or a line of the body is longer than 72 characters, or where the body starts right below the subject without a blank line; hover it to see why. A thin line shows the right margin. The limits are settings (`jbCommitPanel.commitMessage.subjectLength`, `bodyLength`, `blankLine`); 0 turns a limit off.
+
+**Commit Checks** run before the commit, on the files being committed. They are off until you turn them on, and are remembered per workspace:
+
+- **Reformat code**: formats the changed lines with the formatter VS Code uses for the file (the whole file, if its formatter can only format whole files);
+- **Optimize imports**: Organize Imports;
+- **Cleanup**: Fix All, the fixes your linters and language servers can make by themselves;
+- **Analyze code**: stops on errors anywhere in the files and on warnings in the changed lines, as the Problems view shows them (some language servers, TypeScript for one, report only files open in an editor);
+- **Check TODO**: stops on TODO and FIXME in the changed lines.
+
+When Analyze code or Check TODO finds something, the commit waits: **Review** lists what was found and goes to it, **Commit Anyway** commits. Parts of files (see below) aren't changed by the checks.
 
 **Commit part of a file**: uncheck a change in the diff and the commit leaves it out. The change is drawn as an outline instead of being filled, and the file's checkbox in the list shows that only part of the file goes in. Your file doesn't change: the left-out changes stay in it as local changes. Click the file's checkbox to check all its changes again; check a change of an unchecked file to commit just that change. Parts of files can't be committed while a merge, cherry-pick or revert waits to be committed.
 
@@ -25,7 +38,7 @@ Select several files with Shift-click or ⌘-click: Commit, Rollback, Add to VCS
 
 The context menu of a file also has Rollback…, **Stash Changes…**, Show Diff in Editor, Jump to Source, Copy Path, Reveal in Finder / Explorer, **Add to VCS** for unversioned files, **Add to .gitignore** and **Delete…** (moves the file to the trash).
 
-Prefer the commit form inside the panel? Turn on **Use non-modal commit interface** (`jbCommitPanel.nonModalCommit`). Quick way to the setting: the panel's "…" menu → Open Settings.
+Prefer the commit form inside the panel? Turn on **Use non-modal commit interface** (`jbCommitPanel.nonModalCommit`). Quick way to the setting: the panel's "…" menu → Open Settings. The ⚙ next to Amend in the form picks the Commit Checks.
 
 ## Stash
 

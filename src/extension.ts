@@ -57,7 +57,7 @@ export function activate(ctx: vscode.ExtensionContext): void {
     // OK / Start / Push of the open dialogs, without their webviews (smoke test); not in package.json.
     cmd('jbCommitPanel.pushDialog.push', (o?: { force?: boolean; tags?: PushTags }) => view.pushDialog.pushOpen(o)),
     cmd('jbCommitPanel.messageDialog.ok', (message: string) => view.messageDialog.answer(message)),
-    cmd('jbCommitPanel.commitDialog.commit', (req: { message: string; paths: string[]; rebase?: boolean }) => view.commitOpenDialog(req)),
+    cmd('jbCommitPanel.commitDialog.commit', (req: Parameters<typeof view.commitOpenDialog>[0]) => view.commitOpenDialog(req)),
     cmd('jbCommitPanel.rebaseDialog.start', (steps: RebaseStep[]) => view.rebaseDialog.answer(steps)),
     cmd('jbCommitPanel.conflictsDialog.accept', (paths: string[], side: 'yours' | 'theirs') => view.conflicts.acceptOpen(paths, side)),
     cmd('jbCommitPanel.conflictsDialog.merge', (file: string) => view.conflicts.mergeOpen(file)),

@@ -7,6 +7,7 @@ import { DiffPane } from './diffPane';
 import { $, attr, dragHandle, esc, icon, post, primaryMod, tb, vscodeApi } from './dom';
 import { defaultHistoryUi, type HistoryUiState, historyTitle, HistoryView } from './historyView';
 import { defaultLogUi, type LogUiState, LogView } from './logView';
+import { MessageHints } from './messageHints';
 import { defaultStashUi, type StashUiState, StashView } from './stashView';
 import type { Row } from './tree';
 
@@ -105,6 +106,7 @@ export function startPanel(): void {
       <div class="commit" id="commitForm"${nonModal ? '' : ' hidden'}>
         <div class="commit-options">
           <label class="opt" id="amendLabel" title="Amend the last commit"><span class="check" id="amendCheck"></span>Amend</label>
+          ${tb('commitOptions', 'settings-gear', 'Commit Checks…')}
           <span class="spacer"></span>
           <span class="branch" id="branch"></span>
         </div>
@@ -129,6 +131,8 @@ export function startPanel(): void {
 
   const messageEl = $<HTMLTextAreaElement>('message');
   messageEl.value = ui.message;
+  new MessageHints(messageEl);
+  $('commitOptions').addEventListener('click', () => post({ type: 'commitOptions' }));
 
   const included = (f: FileEntry) => ui.toggles[f.path] ?? f.group === 'changes';
 

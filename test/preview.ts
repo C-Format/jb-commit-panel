@@ -333,8 +333,18 @@ ${o.script ? `window.addEventListener('load', () => setTimeout(() => { ${o.scrip
   const init = {
     type: 'dialogInit', included: ['packaging/api_camera_sync.py'], push: false,
     message: '', author: '', prefs: {},
+    checks: { reformat: true, optimizeImports: false, cleanup: false, analyze: true, todo: true },
   };
   page('dialog', { view: 'dialog', init });
+  // Commit message hints: a subject over 72 characters, a body right below it with a line over 72 too.
+  page('dialog-hints', {
+    view: 'dialog',
+    init: {
+      ...init,
+      message: 'Распределение камер по серверам: режим --apply пишет назначения в базу данных\n'
+        + 'Тело сразу под темой, без пустой строки, и эта строка тоже длиннее семидесяти двух символов.',
+    },
+  });
   // Partial commit: the second change of the file unchecked (the file then checked "in part").
   const uncheckSecond = `document.querySelectorAll('.jb-include')[2].dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));`;
   page('dialog-partial', { view: 'dialog', init, script: uncheckSecond });

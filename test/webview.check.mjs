@@ -208,6 +208,12 @@ try {
     return sent('commit');
   })()`);
   check('non-modal panel: ⌘⏎ commits checked files', r.length === 1 && r[0].paths.length === 6 && r[0].message.startsWith('Распределение'), r);
+  r = await evaluate(`(async () => {
+    document.getElementById('commitOptions').click();
+    await wait(20);
+    return { options: sent('commitOptions').length, hints: !!document.querySelector('#commitForm .msg-hints'), commitChecks: sent('commit')[0]?.checks };
+  })()`);
+  check('non-modal panel: ⚙ asks for the Commit Checks; the form has message hints', r.options === 1 && r.hints && r.commitChecks === undefined, r);
 
   r = await evaluate(`(async () => {
     const tree = document.getElementById('tree');
@@ -223,6 +229,47 @@ try {
   })()`);
   check('multi: Space unchecks every selected file (and only them)', JSON.stringify(r.off) === JSON.stringify(['check off', 'check off', 'check on']), r.off);
   check('multi: Space again checks them back', r.on.every((c) => c === 'check on'), r.on);
+
+  // ------------------------------------------------------------ commit message hints
+  await open('dialog-hints', 1000, 700);
+  await evaluate(helpers);
+  r = await evaluate(`(async () => {
+    await wait(300);
+    const ta = document.getElementById('cmsg');
+    const layer = document.querySelector('.msg-hints');
+    const spans = [...layer.querySelectorAll('.msg-warn')].map((s) => ({ text: s.textContent, msg: s.dataset.msg }));
+    const a = ta.getBoundingClientRect();
+    const b = layer.getBoundingClientRect();
+    const box = [a.left - b.left, a.top - b.top, a.width - b.width, a.height - b.height].map(Math.round);
+    const sameLines = layer.scrollHeight === ta.scrollHeight;
+    const first = layer.querySelector('.msg-warn').getClientRects()[0];
+    ta.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: first.left + 3, clientY: first.top + first.height / 2 }));
+    const title = ta.title;
+    ta.dispatchEvent(new MouseEvent('mousemove', { bubbles: true, clientX: a.left + 10, clientY: a.bottom - 10 }));
+    const titleAway = ta.getAttribute('title');
+    const margin = ta.classList.contains('with-margin') ? ta.style.getPropertyValue('--margin-col') : null;
+    // Many lines: the textarea scrolls, the copy with it.
+    ta.value = Array.from({ length: 40 }, (_, i) => i === 30 ? 'x'.repeat(90) : 'line ' + i).join('\\n');
+    ta.dispatchEvent(new Event('input'));
+    ta.scrollTop = 9999;
+    ta.dispatchEvent(new Event('scroll'));
+    await wait(50);
+    const scrolled = { ta: ta.scrollTop, layer: layer.scrollTop, same: layer.scrollHeight === ta.scrollHeight };
+    // Set from code (no input event): picked up by the timer.
+    ta.value = 'Short subject\\n\\nBody.';
+    await wait(400);
+    const cleared = layer.querySelectorAll('.msg-warn').length;
+    return { spans, box, sameLines, title, titleAway, margin, scrolled, cleared };
+  })()`);
+  check('hints: the part of the subject beyond 72 characters is underlined', r.spans[0]?.text === 'анных'
+    && r.spans[0]?.msg === 'Subject line is longer than 72 characters', r.spans);
+  check('hints: a body right below the subject is underlined (its overlong part with both reasons)', r.spans.length === 3
+    && r.spans[1].msg === 'Missing blank line between subject and body' && r.spans[2].msg.split('\n').length === 2, r.spans);
+  check('hints: the copy lies exactly over the textarea and wraps the same', r.box.every((v) => v === 0) && r.sameLines, r);
+  check('hints: hovering an underline shows its reason, elsewhere nothing', r.title === 'Subject line is longer than 72 characters' && r.titleAway === null, r);
+  check('hints: the right margin at 72 characters', r.margin === '72', r.margin);
+  check('hints: the copy scrolls with the textarea', r.scrolled.ta > 0 && r.scrolled.ta === r.scrolled.layer && r.scrolled.same, r.scrolled);
+  check('hints: a message set from code is checked again', r.cleared === 0, r.cleared);
 
   // ------------------------------------------------------------ dialog
   await open('dialog');
@@ -266,6 +313,27 @@ try {
     && JSON.stringify(c.paths.sort()) === JSON.stringify(['packaging/api_camera_sync.py', 'packaging/apply_plan.py'])
     && c.signOff === true && c.author === 'A B <a@b.c>' && c.push === false && c.amend === false, c);
   check('dialog: draft flushed before commit', r.drafts.at(-1)?.message === 'Fix the thing', r.drafts.at(-1));
+
+  // Commit Checks: as the extension keeps them; a click and Space toggle one, the commit takes them along.
+  r = await evaluate(`(async () => {
+    const opts = () => [...document.querySelectorAll('#checkOpts .opt')].map((o) => o.textContent + ':' + o.getAttribute('aria-checked'));
+    const opt = (k) => document.querySelector('#checkOpts .opt[data-check="' + k + '"]');
+    const before = opts();
+    opt('optimizeImports').click();
+    key(opt('todo'), { key: ' ' });
+    await wait(20);
+    const after = opts();
+    const posted = sent('commitChecks').map((m) => m.checks);
+    key(document.getElementById('cmsg'), { key: 'Enter', metaKey: true });
+    await wait(30);
+    return { before, after, posted, commit: sent('commit').at(-1) };
+  })()`);
+  check('dialog: Commit Checks as kept (Reformat code, Analyze code, Check TODO on)', JSON.stringify(r.before)
+    === JSON.stringify(['Reformat code:true', 'Optimize imports:false', 'Cleanup:false', 'Analyze code:true', 'Check TODO:true']), r.before);
+  check('dialog: a click and Space toggle a check, each change goes to the extension', r.after[1] === 'Optimize imports:true'
+    && r.after[4] === 'Check TODO:false' && r.posted.length === 2 && r.posted[1].optimizeImports === true && r.posted[1].todo === false, r);
+  check('dialog: the commit takes the checks along', JSON.stringify(r.commit?.checks)
+    === JSON.stringify({ reformat: true, optimizeImports: true, cleanup: false, analyze: true, todo: false }), r.commit);
 
   r = await evaluate(`(async () => {
     document.getElementById('commitMore').click();
@@ -1229,6 +1297,24 @@ try {
       { hash: r.steps?.[0]?.hash, action: 'pick', message: 'Combined message' }, { hash: r.steps?.[1]?.hash, action: 'squash' },
       { hash: r.steps?.[2]?.hash, action: 'pick' }, { hash: r.steps?.[3]?.hash, action: 'pick' }, { hash: r.steps?.[4]?.hash, action: 'drop' },
     ]) && r.steps.map((s) => s.hash.slice(0, 2)).join() === 'c1,f1,m1,f2,b2', r.steps);
+
+  // Commit message hints: none in a message only shown, there as soon as it is written.
+  r = await evaluate(`(async () => {
+    const ta = document.getElementById('rbMsg');
+    const was = { readOnly: ta.readOnly, value: ta.value };
+    ta.readOnly = true;
+    ta.value = 'x'.repeat(100);
+    await wait(400);
+    const shown = document.querySelectorAll('.msg-hints .msg-warn').length;
+    ta.readOnly = false;
+    await wait(400);
+    const written = document.querySelectorAll('.msg-hints .msg-warn').length;
+    ta.readOnly = was.readOnly;
+    ta.value = was.value;
+    await wait(400);
+    return { shown, written };
+  })()`);
+  check('rebase dialog: no message hints while only shown, hints when written', r.shown === 0 && r.written === 1, r);
 
   r = await evaluate(`(async () => {
     const list = document.getElementById('rbList');

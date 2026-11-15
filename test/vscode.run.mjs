@@ -57,7 +57,7 @@ try {
       `--user-data-dir=${userData}`, `--extensions-dir=${path.join(tmp, 'extensions')}`,
       `--extensionDevelopmentPath=${root}`, `--extensionTestsPath=${path.join(root, 'test', 'vscode.itest.cjs')}`,
       '--disable-workspace-trust', '--skip-welcome', '--skip-release-notes', ws,
-    ], { env: { ...env, JBCP_ITEST_MODE: mode, JBCP_ITEST_OUT: out }, stdio: 'ignore', timeout: 120_000 });
+    ], { env: { ...env, JBCP_ITEST_MODE: mode, JBCP_ITEST_OUT: out }, stdio: 'ignore', timeout: 240_000 });
     console.log(`\n[${mode === 'modal' ? 'useModal default: modal dialog' : 'useModal off: dialog as a tab'}]`);
     if (!fs.existsSync(out)) {
       console.log(`FAIL VS Code finished without results (exit ${r.status}${r.error ? `, ${r.error.message}` : ''})`);

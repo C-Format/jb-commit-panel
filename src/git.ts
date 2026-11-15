@@ -127,6 +127,32 @@ export class Git {
     return this.showFile(root, 'HEAD', relPath, maxBytes);
   }
 
+  /**
+   * What the working tree adds or changes in these files against HEAD (`git diff -U0`), by path as it is now.
+   * Files with no lines of text added (binary, deleted, renamed only) aren't in the map. Null when there is
+   * no HEAD yet, or git fails: then everything counts as new.
+   */
+  async changedLines(root: string, files: FileEntry[]): Promise<Map<string, ChangedLines> | null> {
+    const map = new Map<string, ChangedLines>();
+    // A rename is found only with both of its paths in the same call.
+    const groups: string[][] = [];
+    for (let i = 0; i < files.length; i += 300) {
+      groups.push(files.slice(i, i + 300).flatMap((f) => (f.origPath ? [f.origPath, f.path] : [f.path])));
+    }
+    try {
+      for (const paths of groups) {
+        const out = await this.text(root, [
+          '--literal-pathspecs', 'diff', '-U0', '--no-color', '--no-ext-diff', '--no-textconv', '-M',
+          '--src-prefix=a/', '--dst-prefix=b/', 'HEAD', '--', ...paths,
+        ], { maxBytes: 64 * 1024 * 1024 });
+        for (const [p, lines] of parseZeroContextDiff(out)) map.set(p, lines);
+      }
+    } catch {
+      return null;
+    }
+    return map;
+  }
+
   /** File content at a revision, or null when the revision or the path doesn't exist there. */
   async showFile(root: string, rev: string, relPath: string, maxBytes: number): Promise<Buffer | null> {
     try {
@@ -1194,6 +1220,48 @@ export function parseLineHistory(out: string): HistoryCommit[] {
     commits.push({ ...commit, file: { path, kind, group: 'changes', ...(kind === 'renamed' ? { origPath: from! } : {}) } });
   }
   return commits;
+}
+
+/** The lines of a file a commit adds or changes (from 1, as the file is now). */
+export interface ChangedLines {
+  /** [first, last] of each changed block, inclusive. */
+  ranges: Array<[number, number]>;
+  added: Array<{ line: number; text: string }>;
+}
+
+/** `git diff -U0` (with a/ b/ prefixes): the added lines of each file, by its new path. */
+export function parseZeroContextDiff(out: string): Map<string, ChangedLines> {
+  const map = new Map<string, ChangedLines>();
+  let cur: ChangedLines | null = null;
+  let header = false;
+  let line = 0;
+  for (const raw of out.split('\n')) {
+    // Headers are only before a file's first hunk: in a hunk "+++ x" is an added line "++ x".
+    if (raw.startsWith('diff --git ')) {
+      header = true;
+      cur = null;
+      continue;
+    }
+    if (header && raw.startsWith('+++ ')) {
+      const p = patchPath(raw.slice(4), 'b/');
+      cur = p ? { ranges: [], added: [] } : null;
+      if (p && cur) map.set(p, cur);
+      continue;
+    }
+    if (raw.startsWith('@@')) {
+      header = false;
+      const m = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/.exec(raw);
+      if (m && cur) {
+        line = Number(m[1]);
+        const count = m[2] === undefined ? 1 : Number(m[2]);
+        if (count > 0) cur.ranges.push([line, line + count - 1]);
+      }
+      continue;
+    }
+    if (!header && cur && raw.startsWith('+')) cur.added.push({ line: line++, text: raw.slice(1).replace(/\r$/, '') });
+  }
+  for (const [p, c] of map) if (!c.ranges.length) map.delete(p);
+  return map;
 }
 
 /** A path of a patch header ("a/x.txt", "/dev/null", or C-quoted as git writes unusual names). */

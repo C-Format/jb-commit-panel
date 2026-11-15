@@ -8,7 +8,8 @@ import * as path from 'node:path';
 import {
   autosquashSteps, combineChanges, filesWithConflictMarkers, Git, type LogQuery, parseLineHistory, parseStatus, rebaseTodo, squashSteps,
 } from '../src/git';
-import { squashMessage } from '../src/shared/messages';
+import { findTodos, formatBlocks, guessIndentation, linesNotIn } from '../src/checkText';
+import { messageProblems, messageRules, squashMessage } from '../src/shared/messages';
 import type { FileEntry } from '../src/shared/protocol';
 
 const git = new Git('git');
@@ -501,6 +502,8 @@ async function main() {
     await commitFilesMenu();
     await fileHistory();
     await partialCommit();
+    await commitChecks();
+    messageHints();
 
     // Parser edge cases.
     assert.deepEqual(parseStatus(''), []);
@@ -928,6 +931,97 @@ async function partialCommit(): Promise<void> {
   } finally {
     fs.rmSync(repo, { recursive: true, force: true });
   }
+}
+
+/** Commit Checks: what a commit adds (git diff -U0), TODO items, format blocks, indentation. */
+async function commitChecks(): Promise<void> {
+  const repo = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'jbcp-checks-')));
+  try {
+    const c = (...args: string[]) => sh(repo, ...args);
+    c('init', '-q', '-b', 'main');
+    c('config', 'user.email', 'test@example.com');
+    c('config', 'user.name', 'Test');
+    c('config', 'commit.gpgsign', 'false');
+    c('config', 'diff.noprefix', 'true'); // the a/ b/ prefixes are asked for explicitly
+    const ten = Array.from({ length: 10 }, (_, i) => `line ${i + 1}`);
+    write(repo, 'a.py', `${ten.join('\n')}\n`);
+    write(repo, 'gone.txt', 'x\ny\nz\n');
+    write(repo, 'old.txt', `${ten.join('\n')}\n`);
+    write(repo, 'файл "q".txt', 'one\n');
+    fs.writeFileSync(path.join(repo, 'bin.dat'), Buffer.from([0, 1, 2, 3]));
+    c('add', '-A');
+    c('commit', '-q', '-m', 'init');
+
+    const edited = [...ten];
+    edited[1] = 'LINE 2  # TODO: name it';
+    edited.splice(5, 0, '++ starts like a header', '-- and like a removed one');
+    edited[9] = 'line 8 changed';
+    write(repo, 'a.py', `${edited.join('\n')}\n`);
+    write(repo, 'gone.txt', 'x\nz\n'); // only a line removed
+    const old = [...ten];
+    old[0] = 'first';
+    write(repo, 'old.txt', `${old.join('\n')}\n`);
+    c('mv', 'old.txt', 'new.txt');
+    write(repo, 'файл "q".txt', 'one\ntwo\n');
+    fs.writeFileSync(path.join(repo, 'bin.dat'), Buffer.from([0, 1, 2, 4]));
+    const files = await git.status(repo);
+    const changed = await git.changedLines(repo, files);
+    assert.ok(changed);
+    assert.deepEqual(changed!.get('a.py')?.ranges, [[2, 2], [6, 7], [10, 10]], 'blocks of the working file, from 1');
+    assert.deepEqual(changed!.get('a.py')?.added.map((l) => l.line), [2, 6, 7, 10]);
+    assert.equal(changed!.get('a.py')?.added[1].text, '++ starts like a header', 'a hunk line like a header is a line');
+    assert.equal(changed!.get('a.py')?.added[2].text, '-- and like a removed one');
+    assert.deepEqual(changed!.get('new.txt')?.ranges, [[1, 1]], 'a renamed file: what changed, under its new name');
+    assert.deepEqual(changed!.get('файл "q".txt')?.added, [{ line: 2, text: 'two' }], 'a C-quoted name');
+    assert.ok(!changed!.has('gone.txt'), 'only removed lines: nothing added');
+    assert.ok(!changed!.has('bin.dat'), 'binary: no lines');
+    const fresh = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'jbcp-nohead-')));
+    sh(fresh, 'init', '-q');
+    write(fresh, 'x.txt', 'x\n');
+    assert.equal(await git.changedLines(fresh, await git.status(fresh)), null, 'no HEAD yet');
+    fs.rmSync(fresh, { recursive: true, force: true });
+
+    // TODO items: in comments of code, anywhere in text files.
+    const todos = findTodos('a.py', changed!.get('a.py')!.added);
+    assert.deepEqual(todos, [{ line: 2, text: 'TODO: name it' }]);
+    assert.deepEqual(findTodos('x.ts', [
+      { line: 1, text: 'const todo = Todo.load(); // fixme: cache it */' },
+      { line: 2, text: 'todoList.push(1);' },
+      { line: 3, text: ' * TODO in a block comment' },
+      { line: 4, text: 'x = "TODO"' },
+      { line: 5, text: '<!-- todo: alt text -->' },
+    ]), [{ line: 1, text: 'fixme: cache it' }, { line: 3, text: 'TODO in a block comment' }, { line: 5, text: 'todo: alt text' }]);
+    assert.deepEqual(findTodos('notes.md', [{ line: 4, text: '- TODO write the docs' }]), [{ line: 4, text: 'TODO write the docs' }]);
+    assert.deepEqual(linesNotIn('a\nb\nb\nc\n', 'b\na\nb\nb\nd\n'), [{ line: 4, text: 'b' }, { line: 5, text: 'd' }]);
+
+    assert.deepEqual(formatBlocks([[10, 12], [1, 2], [3, 4], [13, 13], [20, 20]]), [[1, 4], [10, 13], [20, 20]], 'touching blocks joined');
+    assert.deepEqual(formatBlocks([[1, 1], [3, 3], [5, 5]], 2), [[1, 5]], 'too many: one block');
+
+    assert.deepEqual(guessIndentation('a\n  b\n    c\n  d\n', 4, true), { tabSize: 2, insertSpaces: true });
+    assert.deepEqual(guessIndentation('def f():\n    if x:\n        y\n', 2, true), { tabSize: 4, insertSpaces: true });
+    assert.deepEqual(guessIndentation('a\n\tb\n\t\tc\n', 4, true), { tabSize: 4, insertSpaces: false });
+    assert.deepEqual(guessIndentation('/**\n * doc\n */\nx\n', 3, false), { tabSize: 3, insertSpaces: false }, 'nothing to tell: the settings');
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+  }
+}
+
+/** Commit message hints (JetBrains' commit message inspections). */
+function messageHints(): void {
+  const rules = messageRules({});
+  assert.deepEqual(rules, { subject: 72, body: 72, blankLine: true });
+  assert.deepEqual(messageRules({ subject: 50, body: -1, blankLine: 'no' }), { subject: 50, body: 72, blankLine: true }, 'bad values: defaults');
+  const subject = `${'s'.repeat(72)}TOO LONG`;
+  assert.deepEqual(messageProblems(subject, rules), [{ from: 72, to: 80, message: 'Subject line is longer than 72 characters' }]);
+  assert.deepEqual(messageProblems('Subject\nbody right below', rules), [{ from: 8, to: 24, message: 'Missing blank line between subject and body' }]);
+  assert.deepEqual(messageProblems('Subject\n   \nbody', rules), [], 'a line of spaces is blank');
+  const body = `Subject\n\n${'b'.repeat(73)}`;
+  assert.deepEqual(messageProblems(body, rules), [{ from: 9 + 72, to: 9 + 73, message: 'Body line is longer than 72 characters' }]);
+  assert.deepEqual(messageProblems(body, { ...rules, body: 0 }), [], 'a limit of 0 is off');
+  // Characters, not UTF-16 units: 72 emoji are within the limit, the 73rd is not.
+  const emoji = '😀'.repeat(73);
+  assert.deepEqual(messageProblems(emoji, rules), [{ from: 144, to: 146, message: 'Subject line is longer than 72 characters' }]);
+  assert.deepEqual(messageProblems('Subject\nalso\n', { subject: 72, body: 72, blankLine: false }), []);
 }
 
 main().catch((e) => {

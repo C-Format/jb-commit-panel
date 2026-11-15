@@ -2,6 +2,7 @@
 // message in a text area, Cancel and OK.
 import type { ToWebview } from '../src/shared/protocol';
 import { $, post, primaryMod } from './dom';
+import { MessageHints } from './messageHints';
 
 export function startMessageDialog(): void {
   document.getElementById('app')!.innerHTML = `
@@ -17,6 +18,7 @@ export function startMessageDialog(): void {
 </div>`;
 
   const text = $<HTMLTextAreaElement>('mText');
+  new MessageHints(text);
 
   function ok(): void {
     if (!text.value.trim()) {

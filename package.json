@@ -2,7 +2,7 @@
   "name": "jb-commit-panel",
   "displayName": "JB Commit Panel",
   "description": "JetBrains-style Git tool window: Local Changes with the diff in the panel, Commit Changes and Push Commits dialogs, Stash, and a Log with the commit graph, branches and filters.",
-  "version": "0.19.0",
+  "version": "0.20.0",
   "publisher": "DrFormat",
   "license": "MIT",
   "icon": "resources/icon.png",
@@ -98,6 +98,23 @@
           "type": "boolean",
           "default": false,
           "markdownDescription": "Use non-modal commit interface: keep the commit message form and file checkboxes in the **Local Changes** panel. When off, **Commit File…** in the context menu, the Commit toolbar button and `⌘K` open the **Commit Changes** dialog, like JetBrains IDEs with the modal commit interface."
+        },
+        "jbCommitPanel.commitMessage.subjectLength": {
+          "type": "integer",
+          "default": 72,
+          "minimum": 0,
+          "markdownDescription": "Commit message hint: underline the part of the subject line (the first line) beyond this many characters. `0` turns it off."
+        },
+        "jbCommitPanel.commitMessage.bodyLength": {
+          "type": "integer",
+          "default": 72,
+          "minimum": 0,
+          "markdownDescription": "Commit message hint: underline the part of a body line beyond this many characters; the right margin is drawn there. `0` turns it off."
+        },
+        "jbCommitPanel.commitMessage.blankLine": {
+          "type": "boolean",
+          "default": true,
+          "markdownDescription": "Commit message hint: underline a body that starts right below the subject line, without a blank line between them."
         }
       }
     },

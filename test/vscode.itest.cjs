@@ -379,6 +379,53 @@ exports.run = async () => {
     const lastA = git('log', '-1', '--format=%h', '--abbrev=8', '--', 'a.txt').trim();
     check('Compare with Revision… opens it for a commit of the file\'s history', !!byRevision && byRevision.endsWith(`a.txt: ${lastA} ↔ Working Tree`), [byRevision, lastA, labels()]);
     if (modal) await vscode.commands.executeCommand('workbench.action.closeModalEditor');
+
+    // Commit Checks on TypeScript (built into VS Code). Optimize imports and Reformat code: the unused import
+    // goes, the added line is formatted, an old line stays as it was. Check TODO and Analyze code stop a commit
+    // (their question can't show in a test: no answer, no commit); with nothing to find they let it through.
+    const none = { reformat: false, optimizeImports: false, cleanup: false, analyze: false, todo: false };
+    const ts = 'checks.ts';
+    const tsUri = vscode.Uri.file(path.join(ws, ts));
+    const base = 'export const kept   =   1;\n\nexport function f(a: number) {\n  return a;\n}\n';
+    fs.writeFileSync(path.join(ws, ts), base);
+    git('add', ts);
+    git('commit', '-q', '-m', 'checks base');
+    /** Commits checks.ts from the dialog; `asked`: the question the checks asked (in a test VS Code refuses to show it). */
+    const commitWith = async (message, checks) => {
+      await sleep(1500); // for the watcher
+      await vscode.commands.executeCommand('jbCommitPanel.commit');
+      await sleep(1500);
+      const head = git('rev-parse', 'HEAD').trim();
+      let asked = '';
+      await vscode.commands.executeCommand('jbCommitPanel.commitDialog.commit', { message, paths: [ts], checks })
+        .then(undefined, (e) => (asked = String(e?.message ?? e)));
+      await sleep(500);
+      if (dialogTabs().length) await vscode.commands.executeCommand(modal ? 'workbench.action.closeModalEditor' : 'workbench.action.closeActiveEditor');
+      return { committed: git('rev-parse', 'HEAD').trim() !== head, asked };
+    };
+    fs.writeFileSync(path.join(ws, ts), `import { join } from 'node:path';\n${base}export const added={x:1,y:2};\n`);
+    const formatted = await commitWith('checks', { ...none, reformat: true, optimizeImports: true });
+    const committed = git('show', `HEAD:${ts}`);
+    check('Optimize imports and Reformat code change only what the commit adds (TypeScript not started before)', formatted.committed
+      && !committed.includes('import ') && committed.includes('export const added = { x: 1, y: 2 };') && committed.includes('export const kept   =   1;'),
+      [committed, formatted.asked]);
+
+    fs.writeFileSync(path.join(ws, ts), `${committed}// TODO: later\n`);
+    const todo = await commitWith('todo', { ...none, todo: true });
+    check('Check TODO stops a commit that adds a TODO, asking first', !todo.committed && todo.asked.includes('Found 1 TODO item in the changed lines'), todo);
+
+    fs.writeFileSync(path.join(ws, ts), `${committed}export const bad: number = 'x';\n`);
+    // TypeScript reports the problems of files open in editors only.
+    await vscode.window.showTextDocument(tsUri);
+    for (let i = 0; i < 60 && !vscode.languages.getDiagnostics(tsUri).length; i++) await sleep(250);
+    const bad = await commitWith('bad', { ...none, analyze: true });
+    check('Analyze code stops a commit with an error in the file, asking first', !bad.committed && bad.asked.includes('Code analysis found 1 error'),
+      [bad, vscode.languages.getDiagnostics(tsUri).map((d) => d.message)]);
+
+    fs.writeFileSync(path.join(ws, ts), `${committed}export const good = 2;\n`);
+    const good = await commitWith('good', { ...none, reformat: true, optimizeImports: true, analyze: true, todo: true });
+    check('…and with nothing to find, all of them let the commit through', good.committed && !good.asked,
+      [good, subjects(2), vscode.languages.getDiagnostics(tsUri).map((d) => d.message)]);
   } catch (e) {
     check('no exceptions', false, String(e?.stack ?? e));
   } finally {

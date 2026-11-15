@@ -1,11 +1,15 @@
 // Commit Changes dialog (an editor tab), laid out like the JetBrains one: files with checkboxes and the
 // commit message on the left, Git options on the right, the diff below, Cancel / Commit at the bottom.
 // When the tab is too short for that, the diff moves to the right of everything else.
-import type { DialogPrefs, DiffMode, FileKind, FixupTarget, PartialContent, StateMessage, ToWebview } from '../src/shared/protocol';
+import {
+  CHECK_DESCRIPTIONS, CHECK_TITLES, NO_COMMIT_CHECKS, type CommitChecks, type DialogPrefs, type DiffMode, type FileKind, type FixupTarget,
+  type PartialContent, type StateMessage, type ToWebview,
+} from '../src/shared/protocol';
 import { ChangesTree } from './changesTree';
 import type { InclusionHost } from './diff';
 import { DiffPane } from './diffPane';
-import { $, dragHandle, esc, icon, post, primaryMod, tb } from './dom';
+import { $, attr, dragHandle, esc, icon, post, primaryMod, tb } from './dom';
+import { MessageHints } from './messageHints';
 import type { Row } from './tree';
 
 /** Below this height the diff goes beside the form instead of below it... */
@@ -50,6 +54,8 @@ export function startDialog(): void {
   /** Fixup… / Squash Into… from the Log: Commit and Rebase… instead of Commit and Push…, no Amend. */
   let fixup: FixupTarget | null = null;
   let amend = false;
+  /** Commit Checks (kept per workspace by the extension). */
+  let checks: CommitChecks = { ...NO_COMMIT_CHECKS };
   let amendFilledWith: string | null = null;
   let busy = false;
   let stacked = true;
@@ -82,6 +88,10 @@ export function startDialog(): void {
       <span class="opt" id="amendOpt" tabindex="0" role="checkbox"><span class="check off" id="amendCheck"></span>Amend commit</span>
       <span class="opt" id="signOpt" tabindex="0" role="checkbox"><span class="check off" id="signCheck"></span>Sign-off commit</span>
     </div>
+    <div class="titled side-title"><span>Commit Checks</span><span class="rule"></span></div>
+    <div class="opts" id="checkOpts">${(Object.keys(CHECK_TITLES) as Array<keyof CommitChecks>).map((k) =>
+      `<span class="opt" data-check="${k}" tabindex="0" role="checkbox" aria-checked="false" title="${attr(CHECK_DESCRIPTIONS[k])}"><span class="check off"></span>${CHECK_TITLES[k]}</span>`).join('')}
+    </div>
   </div>
   <div class="dlg-split" id="dsplit"></div>
   <div class="dlg-diff">
@@ -105,6 +115,7 @@ export function startDialog(): void {
   const msgEl = $<HTMLTextAreaElement>('cmsg');
   const authorEl = $<HTMLInputElement>('author');
   const menuEl = $('commitMenu');
+  new MessageHints(msgEl);
 
   const diffVisible = () => !stacked || ui.showDiff;
 
@@ -384,8 +395,16 @@ export function startDialog(): void {
     const parts = paths.map((p) => partial.get(p)?.content).filter((c): c is PartialContent => !!c);
     post({
       type: 'commit', message, amend, paths, partial: parts.length ? parts : undefined, push: push && !fixup, rebase: rebase && !!fixup,
-      signOff: ui.signOff, author: authorEl.value.trim() || undefined,
+      signOff: ui.signOff, author: authorEl.value.trim() || undefined, checks,
     });
+  }
+
+  function renderChecks(): void {
+    for (const el of $('checkOpts').querySelectorAll<HTMLElement>('.opt')) {
+      const on = checks[el.dataset.check as keyof CommitChecks];
+      el.querySelector('.check')!.className = `check ${on ? 'on' : 'off'}`;
+      el.setAttribute('aria-checked', String(on));
+    }
   }
 
   function cancel(): void {
@@ -424,6 +443,14 @@ export function startDialog(): void {
     persistPrefs();
     applyLayout();
   });
+  for (const el of $('checkOpts').querySelectorAll<HTMLElement>('.opt')) {
+    const key = el.dataset.check as keyof CommitChecks;
+    onToggle(el, () => {
+      checks = { ...checks, [key]: !checks[key] };
+      renderChecks();
+      post({ type: 'commitChecks', checks });
+    });
+  }
 
   msgEl.addEventListener('input', saveDraft);
   authorEl.addEventListener('input', saveDraft);
@@ -553,6 +580,8 @@ export function startDialog(): void {
         applyPrefs(m.prefs);
         pushDefault = m.push;
         fixup = m.fixup ?? null;
+        checks = { ...NO_COMMIT_CHECKS, ...m.checks };
+        renderChecks();
         msgEl.value = m.message;
         authorEl.value = m.author;
         syncCommitButtons();

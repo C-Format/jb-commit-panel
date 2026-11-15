@@ -5,6 +5,7 @@ import * as fsSync from 'node:fs';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
 import { GitError } from './git';
+import { messageRules, type MessageRules } from './shared/messages';
 import type { DiffMessage, ViewKind } from './shared/protocol';
 
 export const MAX_DIFF_BYTES = 2 * 1024 * 1024;
@@ -80,7 +81,16 @@ export async function makeDiff(
   }
 }
 
-/** HTML of a webview: the shared bundle, told by <body data-view> which UI to start. */
+/** The commit message hints of the settings (jbCommitPanel.commitMessage.*). */
+export function messageRulesSetting(): MessageRules {
+  const c = vscode.workspace.getConfiguration('jbCommitPanel.commitMessage');
+  return messageRules({ subject: c.get('subjectLength'), body: c.get('bodyLength'), blankLine: c.get('blankLine') });
+}
+
+/**
+ * HTML of a webview: the shared bundle, told by <body data-view> which UI to start; <body data-message-rules>
+ * carries the commit message hints for any message field it has.
+ */
 export function webviewHtml(webview: vscode.Webview, extensionUri: vscode.Uri, kind: ViewKind, bodyAttrs = ''): string {
   const media = vscode.Uri.joinPath(extensionUri, 'media');
   const js = webview.asWebviewUri(vscode.Uri.joinPath(media, 'webview.js'));
@@ -101,6 +111,6 @@ export function webviewHtml(webview: vscode.Webview, extensionUri: vscode.Uri, k
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <link rel="stylesheet" href="${css}">
 </head>
-<body data-view="${kind}"${bodyAttrs}><div id="app"></div><script nonce="${nonce}" src="${js}"></script></body>
+<body data-view="${kind}" data-message-rules="${JSON.stringify(messageRulesSetting()).replace(/"/g, '&quot;')}"${bodyAttrs}><div id="app"></div><script nonce="${nonce}" src="${js}"></script></body>
 </html>`;
 }

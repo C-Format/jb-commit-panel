@@ -5,6 +5,7 @@
 import { squashMessage } from '../src/shared/messages';
 import type { RebaseAction, RebaseCommit, RebaseStep, ToWebview } from '../src/shared/protocol';
 import { $, attr, dateTime, esc, icon, post, primaryMod, tb } from './dom';
+import { MessageHints } from './messageHints';
 
 interface Item {
   commit: RebaseCommit;
@@ -56,6 +57,7 @@ export function startRebaseDialog(): void {
 
   const listEl = $('rbList');
   const msgEl = $<HTMLTextAreaElement>('rbMsg');
+  new MessageHints(msgEl);
 
   // ---------------------------------------------------------------- model
 

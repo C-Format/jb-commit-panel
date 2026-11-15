@@ -260,6 +260,34 @@ textarea.message {
 }
 textarea.message:focus { border-color: var(--vscode-focusBorder); }
 textarea.message::placeholder { color: var(--vscode-input-placeholderForeground); }
+/* Commit message hints (messageHints.ts): the right margin behind the text, at --margin-col characters... */
+textarea.message.with-margin {
+  /* The theme's ruler color is made for the editor's background, often all but invisible on an input's. */
+  --margin-color: color-mix(in srgb, var(--vscode-input-foreground) 20%, transparent);
+  background-image: linear-gradient(to right,
+    transparent calc(var(--margin-col) * 1ch),
+    var(--margin-color) calc(var(--margin-col) * 1ch),
+    var(--margin-color) calc(var(--margin-col) * 1ch + 1px),
+    transparent calc(var(--margin-col) * 1ch + 1px));
+  background-origin: content-box;
+  background-repeat: no-repeat;
+}
+/* ...and wavy underlines, drawn by a transparent copy of the text laid over the textarea. */
+.msg-hints {
+  position: absolute;
+  overflow: hidden;
+  pointer-events: none;
+  border-style: solid;
+  border-color: transparent;
+  color: transparent;
+  user-select: none;
+}
+.msg-hints .msg-warn {
+  color: transparent;
+  text-decoration: underline wavy var(--vscode-editorWarning-foreground, #e0a800);
+  text-decoration-skip-ink: none;
+  text-underline-offset: 3px;
+}
 .commit textarea.message {
   resize: vertical;
   min-height: 64px;
@@ -461,7 +489,7 @@ body[data-view="dialog"] {
 }
 
 .dlg-main { grid-area: main; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
-.dlg-side { grid-area: side; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+.dlg-side { grid-area: side; min-width: 0; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; }
 .dlg-diff { grid-area: diff; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
 .dlg-foot { grid-area: foot; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 10px 0 12px; }
 
@@ -520,7 +548,8 @@ body[data-view="dialog"] {
 .dlg.beside .dlg-side { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 8px 18px; padding-top: 8px; }
 .dlg.beside .side-title { display: none; }
 .dlg.beside .field { flex: 1 1 100%; }
-.dlg.beside .opts { flex-direction: row; gap: 18px; padding: 0; }
+.dlg.beside .opts { flex-direction: row; flex-wrap: wrap; gap: 6px 18px; padding: 0; }
+.dlg.beside .opt { white-space: nowrap; }
 
 .dlg .diff-toolbar { margin: 2px 0 0; }
 .dlg .diff-body { border: 1px solid var(--border); border-top: none; }

@@ -3,6 +3,7 @@
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
+import { anyCheck, type CheckOutcome, CommitCheckRunner } from './commitChecks';
 import { ConflictsDialog } from './conflicts';
 import { filesWithConflictMarkers, Git, isInSequencerState, type OperationState, type PartialFile } from './git';
 import { getGitApi, type GitAPI } from './gitApi';
@@ -19,11 +20,13 @@ import { MessageDialog, RebaseDialog } from './historyDialogs';
 import { editorText, textHash } from './shared/hash';
 import { autosquashMessage } from './shared/messages';
 import type {
-  CommitRequest, DialogPrefs, DiffMessage, FileEntry, FixupTarget, FromWebview, PartialContent, StateMessage, SyntaxPalette, ToWebview,
-  ViewKind,
+  CommitChecks, CommitRequest, DialogPrefs, DiffMessage, FileEntry, FixupTarget, FromWebview, PartialContent, StateMessage, SyntaxPalette,
+  ToWebview, ViewKind,
 } from './shared/protocol';
 import { loadSyntaxPalette } from './theme';
-import { errorText, firstLine, makeDiff, MAX_DIFF_BYTES, minimalEdit, readWorkingFile, realPath, webviewHtml } from './util';
+import {
+  errorText, firstLine, makeDiff, MAX_DIFF_BYTES, messageRulesSetting, minimalEdit, readWorkingFile, realPath, webviewHtml,
+} from './util';
 
 const MAX_UNVERSIONED = 2000;
 /** Larger files are shown in the diff but not edited there. */
@@ -201,9 +204,12 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
   readonly rebaseDialog: RebaseDialog;
   /** Conflicts dialog: Accept Yours / Theirs, Merge…. */
   readonly conflicts: ConflictsDialog;
+  /** Commit Checks: Reformat code, Optimize imports, Cleanup, Analyze code, Check TODO. */
+  readonly checks: CommitCheckRunner;
 
   constructor(private readonly ctx: vscode.ExtensionContext) {
     this.dialogSize = new ModalSize(ctx.globalState, DIALOG_SIZE_KEY, DEFAULT_DIALOG_SIZE);
+    this.checks = new CommitCheckRunner(() => this.git, ctx.workspaceState);
     const dialogHost = {
       globalState: ctx.globalState,
       webviewOptions: () => this.webviewOptions(),
@@ -345,6 +351,9 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
         if (e.affectsConfiguration('workbench.iconTheme')) void this.reloadTheme();
         if (e.affectsConfiguration(NON_MODAL_SETTING) && this.panelClient) {
           this.postTo(this.panelClient, { type: 'config', nonModalCommit: this.nonModal });
+        }
+        if (e.affectsConfiguration('jbCommitPanel.commitMessage')) {
+          for (const c of this.clients()) this.postTo(c, { type: 'messageRules', rules: messageRulesSetting() });
         }
       }),
       vscode.window.onDidChangeWindowState((s) => {
@@ -518,6 +527,12 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
           break;
         case 'prefs':
           await this.ctx.globalState.update(DIALOG_PREFS_KEY, m.prefs);
+          break;
+        case 'commitChecks':
+          await this.checks.store(m.checks);
+          break;
+        case 'commitOptions':
+          await this.checks.pick();
           break;
         case 'history':
           await this.pickFromHistory(client);
@@ -900,15 +915,34 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
     }
 
     // Busy from here on, so a second ⌘⏎ during the awaits below can't start another commit.
-    this.setBusy(true, amend ? 'Amending…' : 'Committing…');
+    const checks = req.checks ?? this.checks.stored;
+    const checking = files.length > 0 && anyCheck(checks);
+    this.setBusy(true, checking ? 'Running commit checks…' : amend ? 'Amending…' : 'Committing…');
     let committed = false;
     let failure: unknown;
+    let stopped: Extract<CheckOutcome, { proceed: false }> | undefined;
     try {
       // Edits typed into the diff go into the files first: a partial commit is checked against them.
       await client.edits;
-      committed = await this.runCommit(root, req, files);
+      // Commit Checks (JetBrains): they may change the files, or stop the commit to review what they found.
+      const outcome = checking
+        ? await this.checks.run(root, files, req.partial ?? [], checks, (label) => this.setBusy(true, label))
+        : { proceed: true as const };
+      if (outcome.proceed) {
+        if (checking) this.setBusy(true, amend ? 'Amending…' : 'Committing…');
+        committed = await this.runCommit(root, req, files);
+      } else {
+        stopped = outcome;
+      }
     } catch (e) {
       failure = e;
+    }
+    if (stopped) {
+      this.setBusy(false);
+      this.postTo(client, { type: 'error', message: stopped.summary });
+      await this.refresh();
+      if (stopped.review) await this.checks.review(stopped.review);
+      return;
     }
     if (failure instanceof StalePartial) {
       this.setBusy(false);
@@ -1154,6 +1188,7 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
       author: draft.author,
       prefs: this.ctx.globalState.get<DialogPrefs>(DIALOG_PREFS_KEY) ?? {},
       fixup,
+      checks: this.checks.stored,
     });
   }
 
@@ -1195,10 +1230,12 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
   }
 
   /** The open commit dialog commits as if its button was pressed, without the webview (smoke test). */
-  async commitOpenDialog(req: { message: string; paths: string[]; rebase?: boolean }): Promise<boolean> {
+  async commitOpenDialog(req: { message: string; paths: string[]; rebase?: boolean; checks?: CommitChecks }): Promise<boolean> {
     const dialog = this.dialog;
     if (!dialog) return false;
-    await this.commit({ type: 'commit', message: req.message, amend: false, paths: req.paths, push: false, rebase: req.rebase }, dialog.client);
+    await this.commit({
+      type: 'commit', message: req.message, amend: false, paths: req.paths, push: false, rebase: req.rebase, checks: req.checks,
+    }, dialog.client);
     return true;
   }
 

@@ -1,6 +1,7 @@
 // Messages exchanged between the extension host and its webviews: the Git panel, the Commit Changes
 // dialog, the diff window and the Push Commits dialog. All run the same bundle (media/webview.js);
 // <body data-view> tells them apart.
+import type { MessageRules } from './messages';
 
 export type FileKind = 'modified' | 'added' | 'deleted' | 'renamed' | 'unversioned' | 'conflict';
 export type GroupId = 'conflicts' | 'changes' | 'unversioned';
@@ -292,6 +293,38 @@ export interface FixupTarget {
   subject: string;
 }
 
+/**
+ * Commit Checks of the commit dialog, as in JetBrains, done with what VS Code has: the file's formatter
+ * (Reformat code), its source.organizeImports / source.fixAll code actions (Optimize imports, Cleanup), the
+ * Problems (Analyze code) and TODO / FIXME in the changed lines (Check TODO). Kept per workspace.
+ */
+export interface CommitChecks {
+  reformat: boolean;
+  optimizeImports: boolean;
+  cleanup: boolean;
+  analyze: boolean;
+  todo: boolean;
+}
+
+export const NO_COMMIT_CHECKS: CommitChecks = { reformat: false, optimizeImports: false, cleanup: false, analyze: false, todo: false };
+
+/** In the order of the dialog. */
+export const CHECK_TITLES: Record<keyof CommitChecks, string> = {
+  reformat: 'Reformat code',
+  optimizeImports: 'Optimize imports',
+  cleanup: 'Cleanup',
+  analyze: 'Analyze code',
+  todo: 'Check TODO',
+};
+
+export const CHECK_DESCRIPTIONS: Record<keyof CommitChecks, string> = {
+  reformat: 'Format the changed lines with the formatter VS Code uses for the file (the whole file when it can only format all of it)',
+  optimizeImports: 'Organize Imports (source.organizeImports)',
+  cleanup: 'Fix All (source.fixAll): the fixes linters and language servers can make by themselves',
+  analyze: 'Stop on errors in the files and on warnings in the changed lines (the Problems)',
+  todo: 'Stop on TODO and FIXME in the changed lines',
+};
+
 export interface CommitRequest {
   type: 'commit';
   message: string;
@@ -304,6 +337,8 @@ export interface CommitRequest {
   rebase?: boolean;
   signOff?: boolean;
   author?: string;
+  /** The dialog's Commit Checks; without them (the panel's form) the ones kept for the workspace. */
+  checks?: CommitChecks;
 }
 
 export type ToWebview =
@@ -313,6 +348,8 @@ export type ToWebview =
   | { type: 'busy'; busy: boolean; label?: string }
   | { type: 'amendMessage'; message: string }
   | { type: 'error'; message: string }
+  /** The commit message hint settings changed (messageHints.ts listens itself). */
+  | { type: 'messageRules'; rules: MessageRules }
   // Local Changes panel
   | { type: 'config'; nonModalCommit: boolean }
   | { type: 'committed' }
@@ -322,7 +359,7 @@ export type ToWebview =
   // fixup / squash commit (Commit and Rebase… instead of Commit and Push…, no Amend, no draft).
   | {
     type: 'dialogInit'; included: string[] | null; push: boolean; message: string; author: string; prefs: DialogPrefs;
-    fixup: FixupTarget | null;
+    fixup: FixupTarget | null; checks: CommitChecks;
   }
   /** The open dialog gets other files to check; `message` comes when it switches to or from a fixup. */
   | { type: 'include'; included: string[] | null; push: boolean; fixup: FixupTarget | null; message?: string }
@@ -438,9 +475,12 @@ export type FromWebview =
   // Local Changes panel
   | { type: 'selectRepo'; root: string }
   | { type: 'openCommit'; paths: string[]; push: boolean }
+  /** The ⚙ of the panel's commit form: Commit Checks to pick. */
+  | { type: 'commitOptions' }
   // Commit dialog
   | { type: 'draft'; message: string; author: string }
   | { type: 'prefs'; prefs: DialogPrefs }
+  | { type: 'commitChecks'; checks: CommitChecks }
   | { type: 'history' }
   | { type: 'cancel' }
   /** The modal dialog was resized (webview size, without VS Code's modal title bar and border). */
