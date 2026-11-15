@@ -2,7 +2,7 @@
   "name": "jb-commit-panel",
   "displayName": "JB Commit Panel",
   "description": "JetBrains-style Git tool window: Local Changes with the diff in the panel, Commit Changes and Push Commits dialogs, Stash, and a Log with the commit graph, branches and filters.",
-  "version": "0.20.0",
+  "version": "0.21.0",
   "publisher": "DrFormat",
   "license": "MIT",
   "icon": "resources/icon.png",
@@ -51,7 +51,8 @@
       ]
     },
     "submenus": [
-      { "id": "jbCommitPanel.git", "label": "Git" }
+      { "id": "jbCommitPanel.git", "label": "Git" },
+      { "id": "jbCommitPanel.localHistory", "label": "Local History" }
     ],
     "customEditors": [
       {
@@ -88,6 +89,12 @@
         "viewType": "jbCommitPanel.conflictsDialog",
         "displayName": "Conflicts",
         "selector": [{ "filenamePattern": "*.jbcp-conflicts-dialog" }],
+        "priority": "option"
+      },
+      {
+        "viewType": "jbCommitPanel.formDialog",
+        "displayName": "Form",
+        "selector": [{ "filenamePattern": "*.jbcp-form-dialog" }],
         "priority": "option"
       }
     ],
@@ -199,9 +206,25 @@
       { "command": "jbCommitPanel.ctx.stash", "title": "Stash Changes…" },
       { "command": "jbCommitPanel.stash.apply", "title": "Apply Stash" },
       { "command": "jbCommitPanel.stash.pop", "title": "Pop Stash" },
-      { "command": "jbCommitPanel.stash.branch", "title": "Unstash as Branch…" },
+      { "command": "jbCommitPanel.stash.branch", "title": "Unstash As…" },
       { "command": "jbCommitPanel.stash.showDiff", "title": "Show Diff" },
-      { "command": "jbCommitPanel.stash.drop", "title": "Drop Stash…" }
+      { "command": "jbCommitPanel.stash.drop", "title": "Drop Stash…" },
+      { "command": "jbCommitPanel.ctx.createPatch", "title": "Create Patch…" },
+      { "command": "jbCommitPanel.ctx.copyPatch", "title": "Copy as Patch to Clipboard" },
+      { "command": "jbCommitPanel.applyPatch", "title": "Apply Patch…", "category": "JB Commit Panel" },
+      { "command": "jbCommitPanel.applyPatchFromClipboard", "title": "Apply Patch from Clipboard…", "category": "JB Commit Panel" },
+      { "command": "jbCommitPanel.manageRemotes", "title": "Manage Remotes…", "category": "JB Commit Panel" },
+      { "command": "jbCommitPanel.remote.fetch", "title": "Fetch" },
+      { "command": "jbCommitPanel.remote.edit", "title": "Edit Remote…" },
+      { "command": "jbCommitPanel.remote.remove", "title": "Remove Remote…" },
+      { "command": "jbCommitPanel.tag.checkout", "title": "Checkout" },
+      { "command": "jbCommitPanel.tag.push", "title": "Push Tag…" },
+      { "command": "jbCommitPanel.tag.delete", "title": "Delete Tag" },
+      { "command": "jbCommitPanel.branch.favorite", "title": "Mark as Favorite" },
+      { "command": "jbCommitPanel.branch.unfavorite", "title": "Unmark as Favorite" },
+      { "command": "jbCommitPanel.annotate", "title": "Annotate with Git Blame", "category": "JB Commit Panel" },
+      { "command": "jbCommitPanel.localHistory.show", "title": "Show History" },
+      { "command": "jbCommitPanel.localHistory.label", "title": "Put Label…" }
     ],
     "keybindings": [
       {
@@ -285,25 +308,48 @@
         { "command": "jbCommitPanel.logFile.getRevision", "when": "false" },
         { "command": "jbCommitPanel.logFile.history", "when": "false" },
         { "command": "jbCommitPanel.logFile.copyPath", "when": "false" },
-        { "command": "jbCommitPanel.logFile.copyAbsolutePath", "when": "false" }
+        { "command": "jbCommitPanel.logFile.copyAbsolutePath", "when": "false" },
+        { "command": "jbCommitPanel.ctx.createPatch", "when": "false" },
+        { "command": "jbCommitPanel.ctx.copyPatch", "when": "false" },
+        { "command": "jbCommitPanel.remote.fetch", "when": "false" },
+        { "command": "jbCommitPanel.remote.edit", "when": "false" },
+        { "command": "jbCommitPanel.remote.remove", "when": "false" },
+        { "command": "jbCommitPanel.tag.checkout", "when": "false" },
+        { "command": "jbCommitPanel.tag.push", "when": "false" },
+        { "command": "jbCommitPanel.tag.delete", "when": "false" },
+        { "command": "jbCommitPanel.branch.favorite", "when": "false" },
+        { "command": "jbCommitPanel.branch.unfavorite", "when": "false" },
+        { "command": "jbCommitPanel.annotate", "when": "resourceScheme == file" },
+        { "command": "jbCommitPanel.localHistory.show", "when": "false" },
+        { "command": "jbCommitPanel.localHistory.label", "when": "false" }
       ],
       "editor/context": [
-        { "submenu": "jbCommitPanel.git", "when": "resourceScheme == file", "group": "9_jbcp@1" }
+        { "submenu": "jbCommitPanel.localHistory", "when": "resourceScheme == file", "group": "9_jbcp@1" },
+        { "submenu": "jbCommitPanel.git", "when": "resourceScheme == file", "group": "9_jbcp@2" }
       ],
       "explorer/context": [
-        { "submenu": "jbCommitPanel.git", "when": "resourceScheme == file && !explorerResourceIsFolder", "group": "7_jbcp@1" }
+        { "submenu": "jbCommitPanel.localHistory", "when": "resourceScheme == file && !explorerResourceIsFolder", "group": "7_jbcp@1" },
+        { "submenu": "jbCommitPanel.git", "when": "resourceScheme == file && !explorerResourceIsFolder", "group": "7_jbcp@2" }
       ],
       "editor/title/context": [
         { "command": "jbCommitPanel.showHistory", "when": "resourceScheme == file", "group": "9_jbcp@1" }
       ],
       "jbCommitPanel.git": [
+        { "command": "jbCommitPanel.annotate", "group": "0_annotate@1" },
         { "command": "jbCommitPanel.showHistory", "group": "1_history@1" },
         { "command": "jbCommitPanel.showHistoryForSelection", "when": "editorTextFocus", "group": "1_history@2" },
         { "command": "jbCommitPanel.compareWithRevision", "group": "2_compare@1" },
         { "command": "jbCommitPanel.compareWithBranch", "group": "2_compare@2" }
       ],
+      "jbCommitPanel.localHistory": [
+        { "command": "jbCommitPanel.localHistory.show", "group": "1_history@1" },
+        { "command": "jbCommitPanel.localHistory.label", "group": "1_history@2" }
+      ],
       "view/title": [
         { "command": "jbCommitPanel.refresh", "when": "view == jbCommitPanel.localChanges", "group": "navigation" },
+        { "command": "jbCommitPanel.applyPatch", "when": "view == jbCommitPanel.localChanges", "group": "1_patch@1" },
+        { "command": "jbCommitPanel.applyPatchFromClipboard", "when": "view == jbCommitPanel.localChanges", "group": "1_patch@2" },
+        { "command": "jbCommitPanel.manageRemotes", "when": "view == jbCommitPanel.localChanges", "group": "2_remotes@1" },
         { "command": "jbCommitPanel.openSettings", "when": "view == jbCommitPanel.localChanges", "group": "settings" }
       ],
       "webview/context": [
@@ -376,7 +422,23 @@
         { "command": "jbCommitPanel.stash.pop", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection == 'stash'", "group": "1_apply@2" },
         { "command": "jbCommitPanel.stash.branch", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection == 'stash'", "group": "1_apply@3" },
         { "command": "jbCommitPanel.stash.showDiff", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection =~ /^stash(File)?$/", "group": "2_diff@1" },
-        { "command": "jbCommitPanel.stash.drop", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection == 'stash'", "group": "3_drop@1" }
+        { "command": "jbCommitPanel.stash.drop", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection == 'stash'", "group": "3_drop@1" },
+        { "command": "jbCommitPanel.ctx.createPatch", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection =~ /^(file|node)$/", "group": "1_vcs@4" },
+        { "command": "jbCommitPanel.ctx.copyPatch", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection =~ /^(file|node)$/", "group": "1_vcs@5" },
+        { "command": "jbCommitPanel.annotate", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection == 'file' && group != 'unversioned' && !multi", "group": "2_show@4" },
+        { "submenu": "jbCommitPanel.localHistory", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection == 'file' && !multi", "group": "2_show@5" },
+        { "command": "jbCommitPanel.branch.favorite", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection == 'branch' && branchKind =~ /^(local|remote)$/ && !favorite", "group": "5_favorite@1" },
+        { "command": "jbCommitPanel.branch.unfavorite", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection == 'branch' && branchKind =~ /^(local|remote)$/ && favorite", "group": "5_favorite@1" },
+        { "command": "jbCommitPanel.tag.checkout", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection == 'tag'", "group": "1_checkout@1" },
+        { "command": "jbCommitPanel.branch.newBranch", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection == 'tag'", "group": "1_checkout@2" },
+        { "command": "jbCommitPanel.branch.compare", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection == 'tag'", "group": "2_compare@1" },
+        { "command": "jbCommitPanel.branch.diffWorkingTree", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection == 'tag'", "group": "2_compare@2" },
+        { "command": "jbCommitPanel.branch.merge", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection == 'tag'", "group": "3_merge@1" },
+        { "command": "jbCommitPanel.tag.push", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection == 'tag'", "group": "4_sync@1" },
+        { "command": "jbCommitPanel.tag.delete", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection == 'tag'", "group": "5_edit@1" },
+        { "command": "jbCommitPanel.remote.fetch", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection == 'remote'", "group": "1_fetch@1" },
+        { "command": "jbCommitPanel.remote.edit", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection == 'remote'", "group": "2_edit@1" },
+        { "command": "jbCommitPanel.remote.remove", "when": "webviewId == 'jbCommitPanel.localChanges' && webviewSection == 'remote'", "group": "2_edit@2" }
       ]
     }
   },

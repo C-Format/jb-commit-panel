@@ -504,6 +504,7 @@ async function main() {
     await partialCommit();
     await commitChecks();
     messageHints();
+    await smallThings();
 
     // Parser edge cases.
     assert.deepEqual(parseStatus(''), []);
@@ -1022,6 +1023,102 @@ function messageHints(): void {
   const emoji = '😀'.repeat(73);
   assert.deepEqual(messageProblems(emoji, rules), [{ from: 144, to: 146, message: 'Subject line is longer than 72 characters' }]);
   assert.deepEqual(messageProblems('Subject\nalso\n', { subject: 72, body: 72, blankLine: false }), []);
+}
+
+/** The bundle of small things: local-changes patches, tags deleted and restored, remotes, stash options. */
+async function smallThings(): Promise<void> {
+  const repo = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'jbcp-small-')));
+  const clone = `${repo}-clone`;
+  try {
+    const c = (...args: string[]) => sh(repo, ...args);
+    c('init', '-q', '-b', 'main');
+    c('config', 'user.email', 'test@example.com');
+    c('config', 'user.name', 'Test');
+    c('config', 'commit.gpgsign', 'false');
+    c('config', 'diff.noprefix', 'true'); // the patch sets its a/ b/ prefixes itself
+    write(repo, 'mod.txt', 'one\ntwo\n');
+    write(repo, 'gone.txt', 'bye\n');
+    write(repo, 'old name.txt', 'moved\n');
+    fs.writeFileSync(path.join(repo, 'bin.dat'), Buffer.from([0, 1, 2, 3]));
+    c('add', '-A');
+    c('commit', '-q', '-m', 'base');
+
+    // Create Patch of local changes: modified, deleted, renamed (staged), binary, unversioned.
+    write(repo, 'mod.txt', 'one\nTWO\n');
+    fs.unlinkSync(path.join(repo, 'gone.txt'));
+    c('mv', 'old name.txt', 'new name.txt');
+    fs.writeFileSync(path.join(repo, 'bin.dat'), Buffer.from([0, 1, 2, 4]));
+    write(repo, 'dir/new.txt', 'brand new\n');
+    write(repo, 'staged.txt', 'staged\n');
+    c('add', 'staged.txt');
+    const before = c('status', '--porcelain');
+    const gitDir = await git.gitDir(repo);
+    const files = (await git.status(repo)).filter((f) => f.path !== 'staged.txt');
+    const patch = await git.localChangesPatch(repo, gitDir, files);
+    assert.equal(c('status', '--porcelain'), before, 'the real index stays as it was');
+    assert.ok(!fs.readdirSync(gitDir).some((n) => n.startsWith('jbcp-patch-index')), 'the temporary index is gone');
+    const text = patch.toString('utf8');
+    assert.ok(text.includes('diff --git a/dir/new.txt b/dir/new.txt\nnew file mode'), 'an unversioned file goes in as a new one');
+    assert.ok(/rename from old name\.txt\nrename to new name\.txt/.test(text), 'a rename');
+    assert.ok(text.includes('deleted file mode') && text.includes('GIT binary patch'), 'a deleted and a binary file');
+    assert.ok(!text.includes('staged.txt'), 'only the files asked for');
+    assert.deepEqual((await git.patchFiles(repo, patch)).sort(),
+      ['bin.dat', 'dir/new.txt', 'gone.txt', 'mod.txt', 'new name.txt', 'old name.txt'], 'the files of a patch, both names of a rename');
+    await assert.rejects(git.patchFiles(repo, Buffer.from('not a patch\n')), /patch/i, 'no patch in it');
+
+    // Apply Patch: in a clone at the same commit, the working tree ends up as here.
+    execFileSync('git', ['clone', '-q', repo, clone]);
+    assert.equal(await git.applyPatch(clone, patch, false, await git.patchFiles(clone, patch)), 'applied');
+    for (const f of ['mod.txt', 'new name.txt', 'dir/new.txt', 'bin.dat']) {
+      assert.ok(fs.readFileSync(path.join(clone, f)).equals(fs.readFileSync(path.join(repo, f))), `${f} as in the patch`);
+    }
+    assert.ok(!fs.existsSync(path.join(clone, 'gone.txt')) && !fs.existsSync(path.join(clone, 'old name.txt')), 'deleted and renamed away');
+    assert.equal(sh(clone, 'diff', '--cached', '--name-only'), '', 'nothing staged by applying');
+
+    // Delete Tag, then Restore: an annotated tag comes back as the same tag object.
+    c('tag', '-a', 'v1', '-m', 'release one');
+    c('tag', 'light');
+    const object = c('rev-parse', 'refs/tags/v1').trim();
+    const target = await git.deleteTag(repo, 'v1');
+    assert.equal(target, object, 'the tag object of an annotated tag');
+    assert.equal(c('tag', '--list', 'v1'), '', 'deleted');
+    await git.restoreTag(repo, 'v1', target);
+    assert.equal(c('rev-parse', 'refs/tags/v1').trim(), object, 'restored exactly');
+    assert.equal(c('cat-file', '-t', 'v1').trim(), 'tag', 'still annotated');
+    await assert.rejects(git.restoreTag(repo, 'light', target), /./, 'not over an existing tag');
+
+    // Remotes: add, rename (its branches follow), new URL, remove.
+    await git.addRemote(repo, 'origin', 'https://example.com/a.git');
+    await git.addRemote(repo, 'up.stream', 'git@example.com:b.git');
+    c('update-ref', 'refs/remotes/origin/main', 'HEAD');
+    assert.deepEqual(await git.remoteUrls(repo), [
+      { name: 'origin', url: 'https://example.com/a.git' }, { name: 'up.stream', url: 'git@example.com:b.git' },
+    ], 'remotes with their URLs, a dot in a name too');
+    await git.renameRemote(repo, 'origin', 'first');
+    await git.setRemoteUrl(repo, 'first', 'https://example.com/c.git');
+    assert.deepEqual((await git.remoteUrls(repo))[0], { name: 'first', url: 'https://example.com/c.git' });
+    assert.ok(c('for-each-ref', '--format=%(refname)', 'refs/remotes').includes('refs/remotes/first/main'), 'its branches renamed too');
+    await git.removeRemote(repo, 'up.stream');
+    assert.deepEqual((await git.remoteUrls(repo)).map((r) => r.name), ['first']);
+
+    // Stash with Keep index, Unstash with Reinstate index.
+    c('reset', '-q', '--hard');
+    c('clean', '-qfd');
+    write(repo, 'mod.txt', 'staged change\n');
+    c('add', 'mod.txt');
+    write(repo, 'mod.txt', 'staged change\nand more\n');
+    await git.stashPush(repo, { message: 'keep', keepIndex: true });
+    assert.equal(c('diff', '--cached', '--name-only').trim(), 'mod.txt', 'Keep index: the staged change stays staged');
+    assert.equal(fs.readFileSync(path.join(repo, 'mod.txt'), 'utf8'), 'staged change\n', '…and in the file, the rest is stashed');
+    c('reset', '-q', '--hard');
+    await git.stashApply(repo, 'stash@{0}', true, true);
+    assert.equal(c('diff', '--cached').includes('+staged change'), true, 'Reinstate index: staged again');
+    assert.equal(fs.readFileSync(path.join(repo, 'mod.txt'), 'utf8'), 'staged change\nand more\n', 'the rest in the file');
+    assert.equal(c('stash', 'list'), '', 'popped');
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
+    fs.rmSync(clone, { recursive: true, force: true });
+  }
 }
 
 main().catch((e) => {

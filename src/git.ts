@@ -336,6 +336,46 @@ export class Git {
     }
   }
 
+  /**
+   * The local changes of these files as one patch (Create Patch… in Local Changes), unversioned files as
+   * new ones, binary ones included: what a commit of them would take, staged a second time into a temporary
+   * index made from HEAD, so the real index stays as it is.
+   */
+  async localChangesPatch(root: string, gitDir: string, files: FileEntry[]): Promise<Buffer> {
+    const temp = path.join(gitDir, `jbcp-patch-index-${process.pid}-${Date.now()}`);
+    const env = { GIT_INDEX_FILE: temp };
+    const pathspecs = commitPathspecs(files);
+    try {
+      const head = await this.text(root, ['rev-parse', '--verify', '--quiet', 'HEAD']).then((s) => s.trim(), () => '');
+      if (head) await this.run(root, ['read-tree', 'HEAD'], { env });
+      const base = head || (await this.text(root, ['hash-object', '-t', 'tree', '--stdin'])).trim();
+      await this.run(root, ['--literal-pathspecs', 'add', '-A', '--pathspec-from-file=-', '--pathspec-file-nul'], {
+        env, input: pathspecs.join('\0'),
+      });
+      return (await this.run(root, [
+        '--literal-pathspecs', 'diff', '--cached', '--no-color', '--no-ext-diff', '--binary', '--full-index', '-M',
+        '--src-prefix=a/', '--dst-prefix=b/', base, '--', ...pathspecs,
+      ], { env })).stdout;
+    } finally {
+      await fs.rm(temp, { force: true });
+    }
+  }
+
+  /** The files a patch changes (both names of a renamed one); fails when git finds no patch in it. */
+  async patchFiles(root: string, patch: Buffer): Promise<string[]> {
+    const files: string[] = [];
+    // git apply --numstat names a renamed file by its new name only...
+    for (const part of (await this.text(root, ['apply', '--numstat', '-z', '-'], { input: patch })).split('\0')) {
+      const m = /^(?:-|\d+)\t(?:-|\d+)\t(.+)$/s.exec(part);
+      if (m) files.push(m[1]);
+    }
+    // ...the old one is in the patch's own header.
+    for (const m of patch.toString('utf8').matchAll(/^(?:rename|copy) from (.+)$/gm)) {
+      files.push(m[1].startsWith('"') ? unquoteC(m[1]) : m[1]);
+    }
+    return [...new Set(files)];
+  }
+
   /** Get from Revision: working-tree files as `rev` has them (gone where it doesn't); the index stays. */
   async restoreFrom(root: string, rev: string, paths: string[]): Promise<void> {
     await this.run(root, ['--literal-pathspecs', 'restore', `--source=${rev}`, '--worktree', '--', ...paths]);
@@ -644,6 +684,42 @@ export class Git {
     await this.run(root, ['remote', 'add', name, url]);
   }
 
+  /** Remotes with their URLs as configured (not rewritten by insteadOf), in the order of the config. */
+  async remoteUrls(root: string): Promise<Array<{ name: string; url: string }>> {
+    const out = await this.text(root, ['config', '--get-regexp', '^remote\\..*\\.url$']).catch(() => '');
+    const urls = new Map<string, string>();
+    for (const line of out.split('\n')) {
+      const m = /^remote\.(.+)\.url (.*)$/.exec(line);
+      if (m && !urls.has(m[1])) urls.set(m[1], m[2]);
+    }
+    const names = await this.remotes(root);
+    return names.map((name) => ({ name, url: urls.get(name) ?? '' }));
+  }
+
+  async removeRemote(root: string, name: string): Promise<void> {
+    await this.run(root, ['remote', 'remove', name]);
+  }
+
+  async renameRemote(root: string, from: string, to: string): Promise<void> {
+    await this.run(root, ['remote', 'rename', from, to]);
+  }
+
+  async setRemoteUrl(root: string, name: string, url: string): Promise<void> {
+    await this.run(root, ['remote', 'set-url', name, url]);
+  }
+
+  /** Deletes a tag; returns what it pointed at (the tag object of an annotated one), to restore it exactly. */
+  async deleteTag(root: string, name: string): Promise<string> {
+    const target = (await this.text(root, ['rev-parse', '--verify', '--quiet', `refs/tags/${name}`])).trim();
+    await this.run(root, ['tag', '-d', name]);
+    return target;
+  }
+
+  /** Puts a deleted tag back (refused when a tag of that name exists again). */
+  async restoreTag(root: string, name: string, target: string): Promise<void> {
+    await this.run(root, ['update-ref', `refs/tags/${name}`, target, '']);
+  }
+
   /** The branch a local branch tracks: its remote and the branch name there (null without one). */
   async upstreamOf(root: string, branch: string): Promise<{ remote: string; branch: string } | null> {
     const config = async (key: string) => (await this.text(root, ['config', '--get', key]).catch(() => '')).trim();
@@ -753,7 +829,8 @@ export class Git {
 
   /** `git stash push`: everything, or only `paths`; unversioned files only with `includeUntracked`. */
   async stashPush(root: string, opts: { message?: string; paths?: string[]; includeUntracked?: boolean; keepIndex?: boolean }): Promise<void> {
-    const args = ['--literal-pathspecs', 'stash', 'push'];
+    // Literal pathspecs only for paths of ours: with --keep-index git uses ":/" itself, which they would break.
+    const args = [...(opts.paths?.length ? ['--literal-pathspecs'] : []), 'stash', 'push'];
     if (opts.includeUntracked) args.push('--include-untracked');
     if (opts.keepIndex) args.push('--keep-index');
     if (opts.message) args.push('-m', opts.message);

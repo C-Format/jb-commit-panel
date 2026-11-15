@@ -10,7 +10,7 @@ import type { CommitDiff } from './diffWindow';
 import type { CombinedRevs, Git } from './git';
 import type { FileRevision, GitLog } from './log';
 import type { FileEntry, HistoryTarget } from './shared/protocol';
-import { errorText, MAX_DIFF_BYTES } from './util';
+import { errorText, MAX_DIFF_BYTES, saveDirty } from './util';
 
 /** Open Repository Version: a file as a revision has it, read-only. */
 export const REVISION_SCHEME = 'jbcp-rev';
@@ -272,14 +272,6 @@ function revisionOf(uri: vscode.Uri): { root: string; rev: string; path: string 
   } catch {
     return undefined;
   }
-}
-
-/** Open documents with unsaved edits are saved first, so they reload what git writes to disk. */
-async function saveDirty(root: string, paths: string[]): Promise<void> {
-  const wanted = new Set(paths.map((p) => path.join(root, p)));
-  await Promise.all(vscode.workspace.textDocuments
-    .filter((d) => d.isDirty && d.uri.scheme === 'file' && wanted.has(d.uri.fsPath))
-    .map((d) => d.save()));
 }
 
 function exists(file: string): Promise<boolean> {

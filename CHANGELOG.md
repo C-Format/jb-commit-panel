@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.21.0
+
+- **Create Patch…** and **Copy as Patch to Clipboard** in Local Changes (unversioned files go in as new ones); **Apply Patch…** and **Apply Patch from Clipboard…** in the panel's "…" menu and the command palette.
+- Stash: the **Stash Changes** dialog has **Keep index**; **Unstash As…** opens the Unstash Changes dialog with **Pop stash**, **Reinstate index** and **As new branch**.
+- Log: **Tags** in the Branches pane, with Checkout, New Branch, Compare, Merge, **Push Tag…** and **Delete Tag** (Restore, Delete on Remote…).
+- Log: favorite branches ★: mark and unmark them on the toolbar or in the context menu (master and main at first), kept per workspace.
+- **Manage Remotes…** (the panel's "…" menu, the command palette), and Fetch, Edit Remote…, Remove Remote… on a remote in the Branches pane.
+- **Annotate with Git Blame** (Git menu of the editor and the Explorer, Local Changes) turns on VS Code's Git blame; **Local History › Show History / Put Label…** use VS Code's Local History.
+
 ## 0.20.0
 
 - **Commit Checks** in the Commit Changes dialog, as in JetBrains IDEs: **Reformat code** (the changed lines), **Optimize imports**, **Cleanup** (Fix All), **Analyze code** (errors in the files and warnings in the changed lines, from the Problems) and **Check TODO** (TODO and FIXME in the changed lines). When something is found, **Review** lists it and **Commit Anyway** commits. Off until turned on, kept per workspace; in the non-modal form the ⚙ next to Amend picks them.

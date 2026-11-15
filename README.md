@@ -36,15 +36,17 @@ When Analyze code or Check TODO finds something, the commit waits: **Review** li
 
 Select several files with Shift-click or ⌘-click: Commit, Rollback, Add to VCS, Delete, Jump to Source and Copy Path then work on all of them, and Space checks or unchecks them together.
 
-The context menu of a file also has Rollback…, **Stash Changes…**, Show Diff in Editor, Jump to Source, Copy Path, Reveal in Finder / Explorer, **Add to VCS** for unversioned files, **Add to .gitignore** and **Delete…** (moves the file to the trash).
+The context menu of a file also has Rollback…, **Stash Changes…**, **Create Patch…** and **Copy as Patch to Clipboard** (unversioned files go in as new ones), Show Diff in Editor, Jump to Source, Show History, **Annotate with Git Blame**, **Local History**, Copy Path, Reveal in Finder / Explorer, **Add to VCS** for unversioned files, **Add to .gitignore** and **Delete…** (moves the file to the trash).
+
+The panel's "…" menu has **Apply Patch…** and **Apply Patch from Clipboard…**: they show the files a patch changes, then apply it to your working tree without committing anything (what doesn't apply cleanly opens the Conflicts dialog). **Manage Remotes…** is there too: add a remote, change its name or URL, remove it.
 
 Prefer the commit form inside the panel? Turn on **Use non-modal commit interface** (`jbCommitPanel.nonModalCommit`). Quick way to the setting: the panel's "…" menu → Open Settings. The ⚙ next to Amend in the form picks the Commit Checks.
 
 ## Stash
 
-- **Stash Changes…** from the toolbar stashes all local changes, from the context menu only the selected files. Unversioned files are stashed too.
+- **Stash Changes…** from the toolbar stashes all local changes, from the context menu only the selected files. Unversioned files are stashed too. Its dialog takes a message and **Keep index** (what is staged stays staged).
 - The Stash tab lists the stashes; open one to see its files, select a file to see its diff.
-- Apply, Pop, Drop, Unstash as Branch…, Show Diff and Clear All on the toolbar and in the context menu.
+- Apply, Pop, Drop, Show Diff and Clear All on the toolbar and in the context menu. **Unstash As…** opens the Unstash Changes dialog: **Pop stash**, **Reinstate index** (what was staged is staged again), or **As new branch**.
 
 ## Push
 
@@ -61,14 +63,16 @@ Prefer the commit form inside the panel? Turn on **Use non-modal commit interfac
 
 ## Log
 
-- Branches on the left: HEAD (Current Branch), Local and Remote, with a "Branch or tag" search. Click a branch to jump to its latest commit, double-click it to see only its history.
+- Branches on the left: HEAD (Current Branch), Local, Remote and Tags, with a "Branch or tag" search. Click a branch or a tag to jump to its commit, double-click it to see only its history. Favorite branches have a ★ (master and main at first): mark and unmark them with ★ on the toolbar or in the context menu.
 - The commit graph with branch and tag labels, author and date. More history loads as you scroll.
 - Filters: "Text or hash" (`.*` for a regular expression, `Cc` to match case), Branch, User, Date and Paths. The button shows the active value, × clears it.
 - On the right, the changed files and details of the selected commit: message, hash, author, date and the branches that contain it.
 - Double-click a file or a commit to open the commit's diff window: its files on the left, the diff on the right.
 - Select several commits with Shift-click, ⌘-click or Shift+↑ ↓: the files on the right are their changes together, below them the details of each one, and the diff window shows those changes together too.
 
-**Branch actions** (right-click a branch): Checkout, New Branch from Selected…, Checkout and Rebase onto Current Branch, Compare with Current Branch, Show Diff with Working Tree, Rebase Current Branch onto Selected, Merge into Current Branch, Update, Push…, Rename…, Delete. The toolbar next to the branches has New Branch, Update, Delete, Compare and Fetch.
+**Branch actions** (right-click a branch): Checkout, New Branch from Selected…, Checkout and Rebase onto Current Branch, Compare with Current Branch, Show Diff with Working Tree, Rebase Current Branch onto Selected, Merge into Current Branch, Update, Push…, Rename…, Delete, Mark / Unmark as Favorite. The toolbar next to the branches has New Branch, Update, Delete, Compare, ★ and Fetch.
+
+**Tag actions** (right-click a tag): Checkout, New Branch from Selected…, Compare with Current Branch, Show Diff with Working Tree, Merge into Current Branch, **Push Tag…** and **Delete Tag** (then Restore brings it back, Delete on Remote… deletes it on a remote too). **Remote actions** (right-click a remote): Fetch, Edit Remote…, Remove Remote….
 
 **Compare with Current Branch** shows the commits of the branch that the current one doesn't have; ⇄ Swap shows the other way round, × ends the comparison. **Show Diff with Working Tree** (a branch) and **Compare with Local** (a commit) open the diff window with every file that differs from your working tree.
 
@@ -87,6 +91,8 @@ Anything that rewrites history or deletes data asks first. Editing commits that 
 ## History
 
 **Show History** opens a **History** tab in the Git panel, as in JetBrains IDEs: the commits that changed a file, newest first and following renames (older commits show the name the file had), the file's diff in the selected commit and its message. Find it under **Git** in the context menu of the editor and of a file in the Explorer, in the menu of an editor tab, on a changed file in Local Changes and in the command palette. Right-click a commit for Compare with Local, Open Repository Version, Revert or Cherry-Pick Selected Changes, Get from Revision, Show All Affected Files (the commit in the Log), Copy Revision Number and more. Enter or a double-click opens the commit's diff window, F4 the file; × closes the tab.
+
+**Annotate with Git Blame** (the same Git menu) turns on VS Code's own Git blame in the editor, and **Local History › Show History** opens VS Code's Timeline of the file, **Put Label…** saves a named Local History entry of it.
 
 **Show History for Selection** does the same for the selected lines, and **History up to Here** (a file of a commit in the Log) starts at that commit. **Compare with Revision…** and **Compare with Branch…** (Git menu, command palette) open the diff window with the file as a commit of its history or a branch has it against your working file.
 

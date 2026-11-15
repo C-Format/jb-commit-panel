@@ -16,7 +16,9 @@ import { LogFiles } from './logFiles';
 import { StashController } from './stash';
 import { modalEditorsEnabled, ModalSize, openModalEditor } from './modal';
 import { PushDialog } from './push';
-import { MessageDialog, RebaseDialog } from './historyDialogs';
+import { FormDialog, MessageDialog, RebaseDialog } from './historyDialogs';
+import { Patches } from './patches';
+import { Remotes } from './remotes';
 import { editorText, textHash } from './shared/hash';
 import { autosquashMessage } from './shared/messages';
 import type {
@@ -206,6 +208,12 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
   readonly conflicts: ConflictsDialog;
   /** Commit Checks: Reformat code, Optimize imports, Cleanup, Analyze code, Check TODO. */
   readonly checks: CommitCheckRunner;
+  /** Small form dialogs: Stash Changes, Unstash Changes, Define / Edit Remote. */
+  readonly formDialog: FormDialog;
+  /** Create Patch… / Copy as Patch to Clipboard, Apply Patch… / from Clipboard. */
+  readonly patches: Patches;
+  /** Manage Remotes…, and the menu of a remote in the Branches pane. */
+  readonly remotes: Remotes;
 
   constructor(private readonly ctx: vscode.ExtensionContext) {
     this.dialogSize = new ModalSize(ctx.globalState, DIALOG_SIZE_KEY, DEFAULT_DIALOG_SIZE);
@@ -217,6 +225,23 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
     };
     this.messageDialog = new MessageDialog(dialogHost);
     this.rebaseDialog = new RebaseDialog(dialogHost);
+    this.formDialog = new FormDialog(dialogHost);
+    this.patches = new Patches({
+      git: () => this.git,
+      root: () => this.root,
+      gitDir: async (root) => (root === this.root && this.gitDir) || this.git.gitDir(root),
+      refresh: () => this.refresh(),
+      resolveConflicts: () => this.conflicts.showAfterOperation(),
+    });
+    this.remotes = new Remotes({
+      git: () => this.git,
+      root: () => this.root,
+      repo: () => this.apiRepo(),
+      refresh: () => this.refresh(),
+      showLocalChanges: () => this.showTab('changes'),
+      resolveConflicts: () => this.conflicts.showAfterOperation(),
+      askForm: (title, q) => this.formDialog.ask(title, q),
+    });
     this.conflicts = new ConflictsDialog({
       git: () => this.git,
       root: () => this.root,
@@ -231,6 +256,7 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
         this.pushDialog.closeModal();
         this.messageDialog.window.closeModal();
         this.rebaseDialog.window.closeModal();
+        this.formDialog.window.closeModal();
       },
       continueOperation: () => this.actions.continueOperation(),
       commitMerge: () => this.commitCommand(),
@@ -254,6 +280,7 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
       },
       panelUri: (u) => this.panelClient?.webview.asWebviewUri(u).toString() ?? u.toString(),
       showDiff: (diff) => this.diffWindow.show(diff),
+      state: ctx.workspaceState,
     });
     this.actions = new LogActions({
       git: () => this.git,
@@ -306,6 +333,7 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
       showDiff: (diff) => this.diffWindow.show(diff),
       showLocalChanges: () => this.showTab('changes'),
       resolveConflicts: () => this.conflicts.showAfterOperation(),
+      askForm: (title, q) => this.formDialog.ask(title, q),
     });
     this.pushDialog = new PushDialog({
       git: () => this.git,
@@ -326,6 +354,7 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
         this.messageDialog.window.closeModal();
         this.rebaseDialog.window.closeModal();
         this.conflicts.window.closeModal();
+        this.formDialog.window.closeModal();
       },
     });
     this.initialized = this.init();
@@ -1257,7 +1286,11 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
     const target = { ref: m.ref, branchKind: m.branchKind, current: m.current };
     switch (m.action) {
       case 'newBranch':
-        await this.actions.newBranch(m.ref ?? 'HEAD', m.ref && m.ref !== 'HEAD' ? m.ref : 'HEAD');
+        if (m.branchKind === 'tag' && m.ref) await this.actions.newBranch(`refs/tags/${m.ref}`, m.ref);
+        else await this.actions.newBranch(m.ref ?? 'HEAD', m.ref && m.ref !== 'HEAD' ? m.ref : 'HEAD');
+        break;
+      case 'favorite':
+        if (m.ref && m.branchKind !== 'head' && m.branchKind !== 'tag') await this.log.toggleFavorite(m.ref);
         break;
       case 'update':
         await this.actions.update(target);

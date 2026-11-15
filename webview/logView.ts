@@ -21,6 +21,8 @@ export interface LogUiState {
   filesGroupByDir: boolean;
   /** Collapsed nodes of the Branches tree. */
   branchesCollapsed: string[];
+  /** The Tags group of the Branches pane is open (closed at first: there may be many). */
+  tagsExpanded?: boolean;
   filter: LogFilter;
 }
 
@@ -39,7 +41,7 @@ interface BranchNode {
   label: string;
   /** Revision a leaf stands for ("HEAD", "master", "origin/master"). */
   ref?: string;
-  kind: 'head' | 'group' | 'remote' | 'folder' | 'branch';
+  kind: 'head' | 'group' | 'remote' | 'folder' | 'branch' | 'tag';
   current?: boolean;
   favorite?: boolean;
   remote?: boolean;
@@ -95,6 +97,7 @@ export class LogView {
     ${tb('lgUpdate', 'arrow-down', 'Update Selected')}
     ${tb('lgDelete', 'trash', 'Delete Branch')}
     ${tb('lgCompare', 'git-compare', 'Compare with Current Branch')}
+    ${tb('lgFavorite', 'star-empty', 'Mark as Favorite')}
     <div class="vsep"></div>
     ${tb('lgFetch', 'repo-fetch', 'Fetch')}
   </div>
@@ -747,11 +750,16 @@ export class LogView {
     });
     $('lgNewBranch').addEventListener('click', () => {
       const t = this.selectedBranchTarget();
-      post({ type: 'logAction', action: 'newBranch', ref: t?.ref ?? 'HEAD' });
+      post({ type: 'logAction', action: 'newBranch', ref: t?.ref ?? 'HEAD', branchKind: t?.branchKind });
     });
     $('lgUpdate').addEventListener('click', () => {
-      const t = this.selectedBranchTarget() ?? { ref: 'HEAD', branchKind: 'head' as const, current: true };
+      const selected = this.selectedBranchTarget();
+      const t = selected && selected.branchKind !== 'tag' ? selected : { ref: 'HEAD', branchKind: 'head' as const, current: true };
       post({ type: 'logAction', action: 'update', ...t });
+    });
+    $('lgFavorite').addEventListener('click', () => {
+      const t = this.selectedBranchTarget();
+      if (t && (t.branchKind === 'local' || t.branchKind === 'remote')) post({ type: 'logAction', action: 'favorite', ...t });
     });
     $('lgDelete').addEventListener('click', () => {
       const t = this.selectedBranchTarget();
@@ -845,7 +853,8 @@ export class LogView {
   private buildBranchTree(): BranchNode[] {
     const refs = this.refs;
     if (!refs) return [];
-    const favorite = (name: string) => /^(master|main)$/.test(name.slice(name.lastIndexOf('/') + 1));
+    const favorites = new Set(refs.favorites ?? []);
+    const favorite = (ref: string) => favorites.has(ref);
     const folderize = (prefix: string, names: Array<{ name: string; ref: string }>, current?: string | null, remote = false) => {
       const root: BranchNode[] = [];
       for (const { name, ref } of names) {
@@ -874,7 +883,7 @@ export class LogView {
       sort(root);
       return root;
     };
-    const remotes = new Map<string, Array<{ name: string; ref: string }>>();
+    const remotes = new Map<string, Array<{ name: string; ref: string }>>((refs.remotes ?? []).map((r) => [r, []]));
     for (const b of refs.remote) {
       const slash = b.name.indexOf('/');
       const remote = b.name.slice(0, slash);
@@ -896,6 +905,13 @@ export class LogView {
         })),
       });
     }
+    if (refs.tags.length) {
+      nodes.push({
+        key: 'tags', label: 'Tags', kind: 'group',
+        children: [...refs.tags].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))
+          .map((t) => ({ key: `t:${t.name}`, label: t.name, ref: t.name, kind: 'tag' as const, children: [] })),
+      });
+    }
     return nodes;
   }
 
@@ -908,7 +924,7 @@ export class LogView {
     const walk = (nodes: BranchNode[], depth: number) => {
       for (const n of nodes) {
         if (!matches(n)) continue;
-        const expanded = !!query || !collapsed.has(n.key);
+        const expanded = !!query || (n.key === 'tags' ? !!this.ui.tagsExpanded : !collapsed.has(n.key));
         rows.push({ node: n, depth, expanded });
         if (n.children.length && expanded) walk(n.children, depth + 1);
       }
@@ -923,21 +939,40 @@ export class LogView {
         : '<span class="twisty"></span>';
       let mark = '';
       if (n.kind === 'remote' || n.kind === 'folder') mark = `<span class="icon codicon codicon-folder"></span>`;
+      else if (n.kind === 'tag') mark = `<span class="icon ref-icon tagged">${icon('tag')}</span>`;
       else if (n.current) mark = `<span class="icon ref-icon local current">${icon('tag')}</span>`;
       else if (n.favorite) mark = `<span class="icon ref-icon favorite">${icon('star-full')}</span>`;
       else if (n.kind === 'branch') mark = '<span class="icon"></span>';
-      const ctx = JSON.stringify(n.ref
-        ? { webviewSection: 'branch', ...this.branchTarget(n), preventDefaultContextMenuItems: true }
-        : { preventDefaultContextMenuItems: true });
+      const ctx = JSON.stringify(n.kind === 'tag' ? { webviewSection: 'tag', ...this.branchTarget(n), preventDefaultContextMenuItems: true }
+        : n.ref ? { webviewSection: 'branch', ...this.branchTarget(n), favorite: !!n.favorite, preventDefaultContextMenuItems: true }
+          : n.kind === 'remote' ? { webviewSection: 'remote', remote: n.label, preventDefaultContextMenuItems: true }
+            : { preventDefaultContextMenuItems: true });
       return `<div class="row branch-row kind-${n.kind}${sel}${filtered}" data-key="${attr(n.key)}" style="--depth:${depth}" role="treeitem" data-vscode-context="${attr(ctx)}">`
         + `${twisty}${mark}<span class="name">${esc(n.label)}</span></div>`;
     });
     $('lgBranchTree').innerHTML = html.join('') || '<div class="placeholder small">No branches</div>';
+    this.syncBranchButtons();
+  }
+
+  /** ★ marks or unmarks the selected branch; the trash deletes a branch or a tag. */
+  private syncBranchButtons(): void {
+    const node = this.branchRows.find((r) => r.node.key === this.selectedBranch)?.node;
+    const isBranch = node?.kind === 'branch';
+    const fav = $<HTMLButtonElement>('lgFavorite');
+    const favTitle = isBranch && node.favorite ? 'Unmark as Favorite' : 'Mark as Favorite';
+    fav.disabled = !isBranch;
+    fav.title = favTitle;
+    fav.setAttribute('aria-label', favTitle);
+    fav.querySelector('.codicon')!.className = `codicon codicon-${isBranch && node.favorite ? 'star-full' : 'star-empty'}`;
+    const delTitle = node?.kind === 'tag' ? 'Delete Tag' : 'Delete Branch';
+    $('lgDelete').title = delTitle;
+    $('lgDelete').setAttribute('aria-label', delTitle);
   }
 
   /** What branch actions need to know about a row. */
-  private branchTarget(n: BranchNode): { ref: string; branchKind: 'head' | 'local' | 'remote'; current: boolean } {
+  private branchTarget(n: BranchNode): { ref: string; branchKind: 'head' | 'local' | 'remote' | 'tag'; current: boolean } {
     if (n.kind === 'head') return { ref: 'HEAD', branchKind: 'head', current: true };
+    if (n.kind === 'tag') return { ref: n.ref!, branchKind: 'tag', current: false };
     return { ref: n.ref!, branchKind: n.remote ? 'remote' : 'local', current: !!n.current };
   }
 
@@ -1003,6 +1038,12 @@ export class LogView {
   }
 
   private toggleBranchNode(row: BranchRow): void {
+    if (row.node.key === 'tags') {
+      this.ui.tagsExpanded = !row.expanded;
+      this.persist();
+      this.renderBranches();
+      return;
+    }
     const set = new Set(this.ui.branchesCollapsed);
     if (row.expanded) set.add(row.node.key);
     else set.delete(row.node.key);
@@ -1021,7 +1062,7 @@ export class LogView {
     const refs = this.refs;
     if (!node?.ref || !refs) return;
     const hash = node.ref === 'HEAD' ? refs.head.hash
-      : [...refs.local, ...refs.remote].find((b) => b.name === node.ref)?.hash;
+      : (node.kind === 'tag' ? refs.tags : [...refs.local, ...refs.remote]).find((b) => b.name === node.ref)?.hash;
     if (hash) this.reveal(hash);
   }
 

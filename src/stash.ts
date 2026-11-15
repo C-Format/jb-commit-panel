@@ -1,11 +1,12 @@
 // Stash tab of the Git panel, extension side: the stash list, files and diffs of a stash, and the
-// actions (Stash Changes…, Apply, Pop, Drop, Unstash as Branch…, Clear, Show Diff), like JetBrains.
+// actions (Stash Changes… with Keep index, Apply, Pop, Unstash As… with Pop stash / Reinstate index / a new
+// branch, Drop, Clear, Show Diff), like JetBrains.
 import * as vscode from 'vscode';
 import type { CommitDiff } from './diffWindow';
 import { commitPathspecs, type Git } from './git';
 import type { IconResolver } from './icons';
 import { runGitAction } from './logActions';
-import type { FileEntry, FromWebview, StashAction, StashEntry, ToWebview } from './shared/protocol';
+import type { FileEntry, FormQuestion, FormValues, FromWebview, StashAction, StashEntry, ToWebview } from './shared/protocol';
 import { errorText, makeDiff, MAX_DIFF_BYTES } from './util';
 
 export interface StashHost {
@@ -22,6 +23,8 @@ export interface StashHost {
   showLocalChanges(): Promise<void>;
   /** The Conflicts dialog after an apply / pop that stopped on conflicts. */
   resolveConflicts(): Promise<boolean>;
+  /** A small form dialog (Stash Changes, Unstash Changes): the values, or undefined when cancelled. */
+  askForm(title: string, q: FormQuestion): Promise<FormValues | undefined>;
 }
 
 type StashMessage = Extract<FromWebview, { type: `stash${string}` }>;
@@ -71,7 +74,7 @@ export class StashController {
         await this.drop(stash);
         break;
       case 'branch':
-        await this.branch(stash);
+        await this.unstash(stash);
         break;
       case 'showDiff':
         await this.showDiff(stash, path);
@@ -94,7 +97,7 @@ export class StashController {
     this.signature = signature;
   }
 
-  /** Local Changes → Stash Changes…: the given files (or all changes) with a message. */
+  /** Local Changes → Stash Changes…: the given files (or all changes), with a message and Keep index, like JetBrains' Stash dialog. */
   async stashChanges(selected?: FileEntry[]): Promise<void> {
     const all = this.host.files();
     const files = selected?.length ? selected : all;
@@ -106,19 +109,23 @@ export class StashController {
       void vscode.window.showWarningMessage('Files with merge conflicts can’t be stashed: resolve them first.');
       return;
     }
-    const message = await vscode.window.showInputBox({
-      title: 'Stash Changes',
-      prompt: files === all ? `All local changes (${files.length} file${files.length === 1 ? '' : 's'})`
+    const answer = await this.host.askForm('Stash Changes', {
+      hint: files === all ? `All local changes (${files.length} file${files.length === 1 ? '' : 's'})`
         : `${files.length} selected file${files.length === 1 ? '' : 's'}`,
-      placeHolder: 'Message (optional)',
+      fields: [
+        { kind: 'text', id: 'message', label: 'Message:', placeholder: 'Optional' },
+        { kind: 'check', id: 'keepIndex', label: 'Keep index', title: 'What is staged is stashed and stays as it is too (git stash --keep-index)' },
+      ],
+      ok: 'Create Stash',
     });
-    if (message === undefined) return;
+    if (!answer) return;
     const includeUntracked = files.some((f) => f.kind === 'unversioned');
     const everything = files.length === all.length;
     await runGitAction(this.host, 'Stashing…', (root, git) => git.stashPush(root, {
-      message: message.trim() || undefined,
+      message: String(answer.message).trim() || undefined,
       paths: everything ? undefined : commitPathspecs(files),
       includeUntracked,
+      keepIndex: answer.keepIndex === true,
     }), 'Changes stashed');
     await this.checkChanged();
   }
@@ -226,25 +233,51 @@ export class StashController {
     await this.checkChanged();
   }
 
-  /** Unstash as Branch…: a new branch at the stash's commit, with the stash applied and dropped. */
-  private async branch(stash: StashEntry): Promise<void> {
+  /**
+   * Unstash As…, like JetBrains' Unstash Changes dialog: Pop stash (drop it once applied), Reinstate index
+   * (what was staged staged again), or As new branch: a branch at the commit the changes were stashed on,
+   * with the stash applied there (index too) and dropped.
+   */
+  private async unstash(stash: StashEntry): Promise<void> {
     const root = this.host.root();
     if (!root) return;
     const git = this.host.git();
     const existing = new Set((await git.refs(root)).local.map((b) => b.name));
-    const name = await vscode.window.showInputBox({
-      title: `Unstash ${stash.ref} as a New Branch`,
-      prompt: 'The branch starts at the commit the changes were stashed on.',
-      validateInput: async (v) => {
-        const n = v.trim();
-        if (!n) return undefined;
-        if (existing.has(n)) return `Branch ${n} already exists`;
-        return (await git.isValidBranchName(root, n)) ? undefined : 'Not a valid branch name';
-      },
-    });
-    const branch = name?.trim();
-    if (!branch) return;
-    await runGitAction(this.host, 'Unstashing…', (r, g) => g.stashBranch(r, branch, stash.ref), `Unstashed ${stash.ref} to ${branch}`);
+    let values: FormValues = { branch: '', pop: false, index: false };
+    let error: string | undefined;
+    for (;;) {
+      const answer = await this.host.askForm('Unstash Changes', {
+        hint: `${stash.ref}  ${stash.message}`,
+        fields: [
+          {
+            kind: 'text', id: 'branch', label: 'As new branch:', value: String(values.branch), placeholder: 'Optional',
+            disables: ['pop', 'index'],
+          },
+          { kind: 'check', id: 'pop', label: 'Pop stash', checked: values.pop === true, title: 'Drop the stash once it is applied' },
+          {
+            kind: 'check', id: 'index', label: 'Reinstate index', checked: values.index === true,
+            title: 'What was staged is staged again (git stash apply --index)',
+          },
+        ],
+        ok: 'Unstash',
+        error,
+      });
+      if (!answer) return;
+      values = answer;
+      const branch = String(answer.branch).trim();
+      if (branch && existing.has(branch)) error = `Branch ${branch} already exists`;
+      else if (branch && !(await git.isValidBranchName(root, branch))) error = 'Not a valid branch name';
+      else break;
+    }
+    const branch = String(values.branch).trim();
+    const pop = values.pop === true;
+    const index = values.index === true;
+    if (branch) {
+      await runGitAction(this.host, 'Unstashing…', (r, g) => g.stashBranch(r, branch, stash.ref), `Unstashed ${stash.ref} to ${branch}`);
+    } else {
+      await runGitAction(this.host, pop ? 'Popping stash…' : 'Applying stash…', (r, g) => g.stashApply(r, stash.ref, pop, index),
+        `${pop ? 'Popped' : 'Applied'} ${stash.ref}${index ? ' with the index' : ''}`);
+    }
     await this.checkChanged();
   }
 

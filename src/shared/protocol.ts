@@ -10,7 +10,7 @@ export type GroupId = 'conflicts' | 'changes' | 'unversioned';
  * Which UI a webview hosts: the Git panel, the Commit Changes dialog, the diff window, Push Commits,
  * Edit Commit Message or Interactive Rebase.
  */
-export type ViewKind = 'panel' | 'dialog' | 'diff' | 'push' | 'message' | 'rebase' | 'conflicts';
+export type ViewKind = 'panel' | 'dialog' | 'diff' | 'push' | 'message' | 'rebase' | 'conflicts' | 'form';
 
 export type DiffMode = 'split' | 'unified';
 
@@ -146,6 +146,31 @@ export interface RefsInfo {
   /** "origin/master" etc. */
   remote: BranchRef[];
   tags: BranchRef[];
+  /** Favorite branches (★), local names and "origin/master" alike; master and main until the user picks. */
+  favorites?: string[];
+  /** Remote names, also those without branches yet. */
+  remotes?: string[];
+}
+
+/** A field of a small modal form (Stash Changes, Unstash Changes, Edit Remote): a line of text or a checkbox. */
+export type FormField =
+  | {
+    kind: 'text'; id: string; label: string; value?: string; placeholder?: string;
+    /** Shown when the field is left empty: it can't be. */
+    required?: string;
+    /** Checkboxes that don't apply while this field has text. */
+    disables?: string[];
+  }
+  | { kind: 'check'; id: string; label: string; checked?: boolean; title?: string };
+
+export type FormValues = Record<string, string | boolean>;
+
+/** What a form dialog shows: `error` comes back with the values when the extension didn't take them. */
+export interface FormQuestion {
+  hint?: string;
+  fields: FormField[];
+  ok: string;
+  error?: string;
 }
 
 export interface CommitDetails {
@@ -413,6 +438,8 @@ export type ToWebview =
   }
   // Edit Commit Message dialog
   | { type: 'messageInit'; hint: string; message: string }
+  // A small form dialog (Stash Changes, Unstash Changes, Edit Remote)
+  | ({ type: 'formInit' } & FormQuestion)
   // Interactive Rebase dialog: commits newest first (like the Log), `from` selected at first; `steps`
   // (oldest first) is the plan to start from instead of picking everything, e.g. after autosquash.
   | { type: 'rebaseInit'; commits: RebaseCommit[]; from: string; steps?: RebaseStep[] }
@@ -494,8 +521,8 @@ export type FromWebview =
   | { type: 'logShowDiff'; hash: string; path?: string; hashes?: string[] }
   /** Log toolbar buttons and the Delete key in the Branches pane. */
   | {
-    type: 'logAction'; action: 'newBranch' | 'update' | 'deleteBranch' | 'fetch' | 'compare';
-    ref?: string; branchKind?: 'head' | 'local' | 'remote'; current?: boolean;
+    type: 'logAction'; action: 'newBranch' | 'update' | 'deleteBranch' | 'fetch' | 'compare' | 'favorite';
+    ref?: string; branchKind?: 'head' | 'local' | 'remote' | 'tag'; current?: boolean;
   }
   | { type: 'copy'; text: string }
   // Diff window
@@ -515,6 +542,8 @@ export type FromWebview =
   | { type: 'editMessage'; hash: string }
   // Edit Commit Message dialog
   | { type: 'messageOk'; message: string }
+  // A form dialog: OK with the values of its fields.
+  | { type: 'formOk'; values: FormValues }
   // Interactive Rebase dialog: the todo, oldest commit first.
   | { type: 'rebaseStart'; steps: RebaseStep[] }
   // History tab

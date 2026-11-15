@@ -46,6 +46,41 @@ export class FileHistory {
     if (t) await this.open({ path: t.rel, ...opts });
   }
 
+  /**
+   * Annotate with Git Blame: VS Code's own Git blame of the file's lines (toggled, as JetBrains' annotations
+   * are): the file is shown in an editor first.
+   */
+  async annotate(file: vscode.Uri | undefined): Promise<void> {
+    if (!(await this.showInEditor(file))) return;
+    if ((await vscode.commands.getCommands(true)).includes('git.blame.toggleEditorDecoration')) {
+      await vscode.commands.executeCommand('git.blame.toggleEditorDecoration');
+    } else {
+      void vscode.window.showInformationMessage('Git blame in the editor needs a newer VS Code.');
+    }
+  }
+
+  /**
+   * Local History (JetBrains' Local History of a file is VS Code's): Show History focuses the Timeline of the
+   * file, Put Label… makes a named entry of it as it is now.
+   */
+  async localHistory(file: vscode.Uri | undefined, action: 'show' | 'label'): Promise<void> {
+    if (!(await this.showInEditor(file))) return;
+    await vscode.commands.executeCommand(action === 'show' ? 'timeline.focus' : 'workbench.action.localHistory.create');
+  }
+
+  /** The file (or the active editor's) in an editor, active; false when there is no file. */
+  private async showInEditor(file: vscode.Uri | undefined): Promise<boolean> {
+    const uri = file ?? vscode.window.activeTextEditor?.document.uri;
+    if (!uri || uri.scheme !== 'file') {
+      void vscode.window.showInformationMessage('Open a file first.');
+      return false;
+    }
+    if (vscode.window.activeTextEditor?.document.uri.toString() !== uri.toString()) {
+      await vscode.window.showTextDocument(uri, { preview: false });
+    }
+    return true;
+  }
+
   /** Show History for Selection: the lines selected in the active editor (or the line of the cursor). */
   async showForSelection(file: vscode.Uri | undefined): Promise<void> {
     const editor = vscode.window.activeTextEditor;

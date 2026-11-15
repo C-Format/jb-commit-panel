@@ -178,7 +178,9 @@ async function main() {
       head: { branch: 'master', hash: commits[1].hash },
       local: [{ name: 'master', hash: commits[1].hash }, { name: 'feature/log', hash: commits[0].hash }],
       remote: [{ name: 'origin/master', hash: commits[1].hash }, { name: 'origin/feature/log', hash: commits[0].hash }],
-      tags: [{ name: 'v0.3.0', hash: commits[6].hash }],
+      tags: [{ name: 'v0.3.0', hash: commits[6].hash }, { name: 'v0.10.0', hash: commits[3].hash }],
+      favorites: ['master', 'origin/master'],
+      remotes: ['origin', 'upstream'],
     },
     commits,
     featureLog: commits.filter((c) => c.hash !== commits[1].hash).map((c) => c.hash),
@@ -229,7 +231,7 @@ async function main() {
   ];
 
   interface PageOptions {
-    view?: 'panel' | 'dialog' | 'diff' | 'push' | 'message' | 'rebase' | 'conflicts';
+    view?: 'panel' | 'dialog' | 'diff' | 'push' | 'message' | 'rebase' | 'conflicts' | 'form';
     /** Panel: fields of the state message to change. */
     state?: object;
     /** Panel: JetBrains' non-modal commit interface (form and checkboxes in the panel). */
@@ -393,6 +395,18 @@ ${o.script ? `window.addEventListener('load', () => setTimeout(() => { ${o.scrip
     init: { type: 'messageInit', hint: `${commits[2].hash.slice(0, 8)}  ${commits[2].subject}`, message: `${commits[2].subject}\n\nТело сообщения.` },
   });
   page('rebase', { view: 'rebase', init: { type: 'rebaseInit', commits: rebaseCommits, from: rebaseCommits[4].hash } });
+  // A small form dialog: Unstash Changes (a new branch name turns Pop stash and Reinstate index off).
+  page('form', {
+    view: 'form',
+    init: {
+      type: 'formInit', hint: 'stash@{0}  On master: черновик фильтров камер', ok: 'Unstash',
+      fields: [
+        { kind: 'text', id: 'branch', label: 'As new branch:', placeholder: 'Optional', disables: ['pop', 'index'] },
+        { kind: 'check', id: 'pop', label: 'Pop stash', title: 'Drop the stash once it is applied' },
+        { kind: 'check', id: 'index', label: 'Reinstate index', checked: true },
+      ],
+    },
+  });
   // Commit and Rebase… after Fixup…: a fixup! and a squash! commit on top, the plan puts them in place.
   const [rb2, rm1, rf2, rf1, rc1] = rebaseCommits;
   const fixupCommit = { ...mk('x1', [rb2.hash.slice(0, 2)], `fixup! ${rf2.subject}`, 0), message: `fixup! ${rf2.subject}`, pushed: false };

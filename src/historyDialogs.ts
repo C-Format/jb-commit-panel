@@ -1,10 +1,10 @@
-// Dialogs of the Log's history edits, like JetBrains: Edit Commit Message (F2) and Interactive Rebase
-// (pick / reword / squash / fixup / drop and the order of the commits). Both are modal windows above
-// VS Code that only collect the answer; LogActions runs git with it.
+// Dialogs that only collect an answer, modal windows above VS Code like the JetBrains ones: the Log's
+// Edit Commit Message (F2) and Interactive Rebase (pick / reword / squash / fixup / drop and the order of
+// the commits), and small forms (Stash Changes, Unstash Changes, Edit Remote). Git runs elsewhere.
 import * as vscode from 'vscode';
 import type { HistoryRange } from './git';
 import { ModalSize, ModalWindow, type Size } from './modal';
-import type { FromWebview, RebaseCommit, RebaseStep, ToWebview, ViewKind } from './shared/protocol';
+import type { FormQuestion, FormValues, FromWebview, RebaseCommit, RebaseStep, ToWebview, ViewKind } from './shared/protocol';
 
 export interface DialogHost {
   readonly globalState: vscode.Memento;
@@ -116,5 +116,22 @@ export class RebaseDialog extends AskWindow<{ commits: RebaseCommit[]; from: str
   static commits(range: HistoryRange): RebaseCommit[] {
     const pushed = new Set(range.pushed);
     return [...range.commits].reverse().map((c) => ({ ...c, message: range.messages[c.hash] ?? c.subject, pushed: pushed.has(c.hash) }));
+  }
+}
+
+/** A small form: a hint, lines of text and checkboxes, OK and Cancel (Stash Changes, Unstash Changes, Edit Remote). */
+export class FormDialog extends AskWindow<FormQuestion, FormValues> {
+  static readonly viewType = 'jbCommitPanel.formDialog';
+
+  constructor(host: DialogHost) {
+    super(host, {
+      viewType: FormDialog.viewType,
+      uri: vscode.Uri.from({ scheme: 'jbcp-form', path: '/Form' }),
+      kind: 'form',
+      sizeKey: 'jbCommitPanel.formDialogSize',
+      size: { width: 560, height: 270 },
+      init: (q) => ({ type: 'formInit', ...q }),
+      answer: (m) => (m.type === 'formOk' ? m.values : undefined),
+    });
   }
 }

@@ -1,12 +1,12 @@
 import * as vscode from 'vscode';
 import { ConflictsDialog } from './conflicts';
 import { DiffWindow } from './diffWindow';
-import { MessageDialog, RebaseDialog } from './historyDialogs';
+import { FormDialog, MessageDialog, RebaseDialog } from './historyDialogs';
 import { commitsOf, type BranchTarget, type CommitTarget } from './logActions';
 import { type LogFileContext, REVISION_SCHEME } from './logFiles';
 import { HEAD_SCHEME, LocalChangesView, type RowContext } from './panel';
 import { PushDialog } from './push';
-import type { PushTags, RebaseStep, StashAction } from './shared/protocol';
+import type { FormValues, PushTags, RebaseStep, StashAction } from './shared/protocol';
 
 /** A stash or a file of a stash in the Stash tab (from `data-vscode-context`). */
 interface StashContext {
@@ -14,10 +14,22 @@ interface StashContext {
   path?: string;
 }
 
+/** A remote in the Branches pane of the Log (from `data-vscode-context`). */
+interface RemoteContext {
+  remote?: string;
+}
+
 export function activate(ctx: vscode.ExtensionContext): void {
   const view = new LocalChangesView(ctx);
   const cmd = (id: string, fn: (...args: any[]) => unknown) => vscode.commands.registerCommand(id, fn);
   const first = (c: RowContext) => view.filesForContext(c)[0];
+  /** The file of an editor / Explorer menu (a Uri) or of a row of Local Changes (its context). */
+  const fileArg = (arg: unknown): vscode.Uri | undefined => {
+    if (arg instanceof vscode.Uri) return arg;
+    const f = arg && typeof arg === 'object' && 'webviewSection' in arg ? first(arg as RowContext) : undefined;
+    const abs = f && view.absolutePath(f.path);
+    return abs ? vscode.Uri.file(abs) : undefined;
+  };
 
   ctx.subscriptions.push(
     view,
@@ -51,6 +63,10 @@ export function activate(ctx: vscode.ExtensionContext): void {
       webviewOptions: { retainContextWhenHidden: true },
       supportsMultipleEditorsPerDocument: false,
     }),
+    vscode.window.registerCustomEditorProvider(FormDialog.viewType, view.formDialog.window.provider, {
+      webviewOptions: { retainContextWhenHidden: true },
+      supportsMultipleEditorsPerDocument: false,
+    }),
 
     // Push… (⇧⌘K): the Push Commits dialog of the current branch.
     cmd('jbCommitPanel.push', () => view.pushDialog.show()),
@@ -61,6 +77,7 @@ export function activate(ctx: vscode.ExtensionContext): void {
     cmd('jbCommitPanel.rebaseDialog.start', (steps: RebaseStep[]) => view.rebaseDialog.answer(steps)),
     cmd('jbCommitPanel.conflictsDialog.accept', (paths: string[], side: 'yours' | 'theirs') => view.conflicts.acceptOpen(paths, side)),
     cmd('jbCommitPanel.conflictsDialog.merge', (file: string) => view.conflicts.mergeOpen(file)),
+    cmd('jbCommitPanel.formDialog.ok', (values: FormValues) => view.formDialog.answer(values)),
 
     // A rebase, merge, cherry-pick or revert that stopped: the bar above Local Changes and the palette.
     cmd('jbCommitPanel.continueOperation', () => view.actions.continueOperation()),
@@ -125,7 +142,8 @@ export function activate(ctx: vscode.ExtensionContext): void {
 
     // Context menu of a branch in the Log's Branches pane.
     cmd('jbCommitPanel.branch.checkout', (b: BranchTarget) => view.actions.checkout(b)),
-    cmd('jbCommitPanel.branch.newBranch', (b: BranchTarget) => b?.ref && view.actions.newBranch(b.ref)),
+    cmd('jbCommitPanel.branch.newBranch', (b: BranchTarget) => b?.ref
+      && view.actions.newBranch(b.branchKind === 'tag' ? `refs/tags/${b.ref}` : b.ref, b.ref)),
     cmd('jbCommitPanel.branch.merge', (b: BranchTarget) => view.actions.merge(b)),
     cmd('jbCommitPanel.branch.compare', (b: BranchTarget) => b && view.compareWithCurrent(b)),
     cmd('jbCommitPanel.branch.diffWorkingTree', (b: BranchTarget) => b?.ref && view.showWorkingTreeDiff(b.ref, b.ref)),
@@ -137,6 +155,26 @@ export function activate(ctx: vscode.ExtensionContext): void {
     cmd('jbCommitPanel.branch.rename', (b: BranchTarget) => view.actions.rename(b)),
     cmd('jbCommitPanel.branch.delete', (b: BranchTarget) => view.actions.delete(b)),
     cmd('jbCommitPanel.log.fetch', () => view.actions.fetch()),
+    // Favorite branches (★): one handler, the title says which way.
+    ...['favorite', 'unfavorite'].map((id) => cmd(`jbCommitPanel.branch.${id}`, (b: BranchTarget) => b?.ref && view.log.toggleFavorite(b.ref))),
+    // Tags of the Branches pane.
+    cmd('jbCommitPanel.tag.checkout', (b: BranchTarget) => b?.ref && view.actions.checkoutTag(b.ref)),
+    cmd('jbCommitPanel.tag.push', (b: BranchTarget) => b?.ref && view.actions.pushTag(b.ref)),
+    cmd('jbCommitPanel.tag.delete', (b: BranchTarget) => b?.ref && view.actions.deleteTag(b.ref)),
+    // Remotes: Manage Remotes… (panel menu, palette) and the menu of a remote in the Branches pane.
+    cmd('jbCommitPanel.manageRemotes', () => view.remotes.manage()),
+    cmd('jbCommitPanel.remote.fetch', (r: RemoteContext) => r?.remote && view.remotes.fetch(r.remote)),
+    cmd('jbCommitPanel.remote.edit', (r: RemoteContext) => r?.remote && view.remotes.edit(r.remote)),
+    cmd('jbCommitPanel.remote.remove', (r: RemoteContext) => r?.remote && view.remotes.remove(r.remote)),
+    // Patches: Create Patch… / Copy as Patch to Clipboard of local changes, Apply Patch… (panel menu, palette).
+    cmd('jbCommitPanel.ctx.createPatch', (c: RowContext) => view.patches.create(view.filesForContext(c), 'file')),
+    cmd('jbCommitPanel.ctx.copyPatch', (c: RowContext) => view.patches.create(view.filesForContext(c), 'clipboard')),
+    cmd('jbCommitPanel.applyPatch', () => view.patches.apply('file')),
+    cmd('jbCommitPanel.applyPatchFromClipboard', () => view.patches.apply('clipboard')),
+    // Annotate with Git Blame and Local History: VS Code's own, from the editor, the Explorer and Local Changes.
+    cmd('jbCommitPanel.annotate', (arg?: unknown) => view.history.annotate(fileArg(arg))),
+    cmd('jbCommitPanel.localHistory.show', (arg?: unknown) => view.history.localHistory(fileArg(arg), 'show')),
+    cmd('jbCommitPanel.localHistory.label', (arg?: unknown) => view.history.localHistory(fileArg(arg), 'label')),
 
     // Stash: Local Changes → Stash Changes…, and the context menu of the Stash tab.
     cmd('jbCommitPanel.stashChanges', () => view.stash.stashChanges()),

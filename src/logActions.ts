@@ -13,7 +13,7 @@ import type { Repository } from './gitApi';
 import { squashMessage } from './shared/messages';
 import { errorText, firstLine } from './util';
 
-export type BranchKind = 'head' | 'local' | 'remote';
+export type BranchKind = 'head' | 'local' | 'remote' | 'tag';
 
 /** A row of the Branches pane (from its `data-vscode-context`). */
 export interface BranchTarget {
@@ -86,6 +86,10 @@ export class LogActions {
   async checkout(t: BranchTarget): Promise<void> {
     const ref = t.ref;
     if (!ref || t.current) return;
+    if (t.branchKind === 'tag') {
+      await this.checkoutTag(ref);
+      return;
+    }
     if (t.branchKind !== 'remote') {
       await this.run(`Checking out ${ref}…`, (root, git) => git.checkout(root, ref), `Checked out ${ref}`);
       return;
@@ -215,6 +219,10 @@ export class LogActions {
   async delete(t: BranchTarget): Promise<void> {
     const ref = t.ref;
     if (!ref || t.branchKind === 'head') return;
+    if (t.branchKind === 'tag') {
+      await this.deleteTag(ref);
+      return;
+    }
     if (t.current) {
       void vscode.window.showInformationMessage(`${ref} is the current branch: check out another one before deleting it.`);
       return;
@@ -360,6 +368,85 @@ export class LogActions {
     const tag = name?.trim();
     if (!tag) return;
     await this.run(`Tagging ${tag}…`, (r, g) => g.createTag(r, tag, hash), `Created tag ${tag}`);
+  }
+
+  // ------------------------------------------------------------ tags (the Tags of the Branches pane)
+
+  /** Checkout of a tag: its commit, HEAD detached (asked first, as Checkout Revision). */
+  async checkoutTag(name: string): Promise<void> {
+    const answer = await vscode.window.showWarningMessage(
+      `Checkout tag ${name}?`,
+      { modal: true, detail: 'HEAD will be detached from any branch. New commits there belong to no branch until you create one.' },
+      'Checkout',
+    );
+    if (answer !== 'Checkout') return;
+    await this.run(`Checking out ${name}…`, (r, g) => g.checkoutDetached(r, `refs/tags/${name}`), `Checked out tag ${name}`);
+  }
+
+  /** Push Tag…: the tag to a remote (picked when there are several), with VS Code's sign-in. */
+  async pushTag(name: string): Promise<void> {
+    const remote = await this.pickRemote(`Push Tag ${name} to`);
+    if (!remote) return;
+    const repo = this.host.repo();
+    const spec = `refs/tags/${name}:refs/tags/${name}`;
+    await this.run(`Pushing tag ${name}…`, async (r, g) => {
+      if (repo) await repo.push(remote, spec);
+      else await g.run(r, ['push', remote, spec]);
+    }, `Pushed tag ${name} to ${remote}`);
+  }
+
+  /**
+   * Delete Tag: here, after asking; then, like JetBrains, an offer to restore it or to delete it on a
+   * remote too (a remote keeps its tags until told).
+   */
+  async deleteTag(name: string): Promise<void> {
+    const root = this.host.root();
+    if (!root) return;
+    if (await vscode.window.showWarningMessage(`Delete tag ${name}?`, { modal: true }, 'Delete') !== 'Delete') return;
+    const git = this.host.git();
+    let target: string;
+    try {
+      target = await git.deleteTag(root, name);
+    } catch (e) {
+      void vscode.window.showErrorMessage(`Delete tag failed: ${errorText(e)}`);
+      return;
+    } finally {
+      await this.host.refresh();
+    }
+    const remotes = await git.remotes(root);
+    const choice = await vscode.window.showInformationMessage(`Deleted tag ${name}`, 'Restore', ...(remotes.length ? ['Delete on Remote…'] : []));
+    if (choice === 'Restore') {
+      await this.run(`Restoring ${name}…`, (r, g) => g.restoreTag(r, name, target), `Restored tag ${name}`);
+    } else if (choice === 'Delete on Remote…') {
+      const remote = await this.pickRemote(`Delete Tag ${name} on`);
+      if (!remote) return;
+      const answer = await vscode.window.showWarningMessage(
+        `Delete tag ${name} on ${remote}?`,
+        { modal: true, detail: `The tag will be deleted on ${remote} for everyone.` },
+        'Delete',
+      );
+      if (answer !== 'Delete') return;
+      const repo = this.host.repo();
+      await this.run(`Deleting tag ${name} on ${remote}…`, async (r, g) => {
+        if (repo) await repo.push(remote, `:refs/tags/${name}`);
+        else await g.run(r, ['push', remote, '--delete', `refs/tags/${name}`]);
+      }, `Deleted tag ${name} on ${remote}`);
+    }
+  }
+
+  /** The remote to push to: the only one, or the one picked; undefined without remotes or when cancelled. */
+  private async pickRemote(title: string): Promise<string | undefined> {
+    const root = this.host.root();
+    if (!root) return undefined;
+    const remotes = await this.host.git().remoteUrls(root);
+    if (!remotes.length) {
+      const answer = await vscode.window.showInformationMessage('There are no remotes in this repository.', 'Manage Remotes…');
+      if (answer) await vscode.commands.executeCommand('jbCommitPanel.manageRemotes');
+      return undefined;
+    }
+    if (remotes.length === 1) return remotes[0].name;
+    const pick = await vscode.window.showQuickPick(remotes.map((r) => ({ label: r.name, description: r.url })), { title });
+    return pick?.label;
   }
 
   /** Create Patch…: one file with the commits, oldest first (`git am` applies them in that order). */

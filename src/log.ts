@@ -6,13 +6,15 @@ import * as vscode from 'vscode';
 import type { CommitDiff } from './diffWindow';
 import type { CombinedRevs, Git, LogQuery } from './git';
 import type { IconResolver } from './icons';
-import type { CommitDetails, FileEntry, FromWebview, LogFilter, ToWebview } from './shared/protocol';
+import type { CommitDetails, FileEntry, FromWebview, LogFilter, RefsInfo, ToWebview } from './shared/protocol';
 import { errorText } from './util';
 
 /** Several selected commits: their changes together are shown for up to this many. */
 const MAX_COMBINED = 100;
 /** …and the details of up to this many. */
 const MAX_DETAILS = 50;
+/** Favorite branches (★) of the workspace; until the user picks some, master and main are. */
+const FAVORITES_KEY = 'jbCommitPanel.favoriteBranches';
 
 /** A file of the selected commit(s) and the revisions its change goes between (the files menu of the Log). */
 export interface FileRevision {
@@ -42,6 +44,8 @@ export interface LogHost {
   /** URI of a local file inside the panel webview. */
   panelUri(u: vscode.Uri): string;
   showDiff(diff: CommitDiff): Promise<void>;
+  /** The workspace's memory (favorite branches, kept per project like JetBrains). */
+  readonly state: vscode.Memento;
 }
 
 type LogMessage = Extract<FromWebview, { type: `log${string}` } | { type: 'copy' }>;
@@ -125,12 +129,31 @@ export class GitLog {
     const root = this.host.root();
     if (!root) return;
     try {
-      const [refs, signature] = await Promise.all([this.host.git().refs(root), this.refsSignature(root)]);
+      const git = this.host.git();
+      const [refs, signature, remotes] = await Promise.all([git.refs(root), this.refsSignature(root), git.remotes(root)]);
       this.signature ??= signature;
-      this.host.post({ type: 'logRefs', refs });
+      this.host.post({ type: 'logRefs', refs: { ...refs, favorites: this.favorites(refs), remotes } });
     } catch (e) {
       console.warn(`[jb-commit-panel] refs: ${errorText(e)}`);
     }
+  }
+
+  /** The favorite branches: the ones the user marked, or master and main (and theirs on the remotes). */
+  private favorites(refs: RefsInfo): string[] {
+    const saved = this.host.state.get<string[]>(FAVORITES_KEY);
+    if (saved) return saved;
+    return [...refs.local.map((b) => b.name).filter((n) => /^(master|main)$/.test(n)),
+      ...refs.remote.map((b) => b.name).filter((n) => /^[^/]+\/(master|main)$/.test(n))];
+  }
+
+  /** Mark / Unmark as Favorite (★ of the Branches pane, its context menu). */
+  async toggleFavorite(ref: string): Promise<void> {
+    const root = this.host.root();
+    if (!root || !ref || ref === 'HEAD') return;
+    const list = new Set(this.favorites(await this.host.git().refs(root)));
+    if (!list.delete(ref)) list.add(ref);
+    await this.host.state.update(FAVORITES_KEY, [...list]);
+    await this.sendRefs();
   }
 
   private async load(requestId: number, filter: LogFilter, skip: number, count: number): Promise<void> {

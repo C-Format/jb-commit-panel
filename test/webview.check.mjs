@@ -584,8 +584,8 @@ try {
   check('log: opens on the Log tab it was left on', r.tab && r.changesHidden, r);
   check('log: asks for refs and the first page once', r.loads === 1 && r.refs === 1, r);
   check('log: renders only the visible rows (+ buffer)', r.rows > 15 && r.rows < 43, r.rows);
-  check('log: branches tree HEAD / Local / Remote', JSON.stringify(r.branches) === JSON.stringify(
-    ['HEAD (Current Branch)', 'Local', 'feature', 'log', 'master', 'Remote', 'origin', 'feature', 'log', 'master']), r.branches);
+  check('log: branches tree HEAD / Local / Remote (a remote without branches too) / Tags (closed)', JSON.stringify(r.branches) === JSON.stringify(
+    ['HEAD (Current Branch)', 'Local', 'feature', 'log', 'master', 'Remote', 'origin', 'feature', 'log', 'master', 'upstream', 'Tags']), r.branches);
   check('log: labels "origin & feature/log", "origin & master"', r.labels[0] === 'origin & feature/log' && r.labels[1] === 'origin & master', r.labels);
   check('log: graph lines and the HEAD ring', r.lines > 20 && r.headRing === 1, r);
 
@@ -597,7 +597,7 @@ try {
   }))()`);
   check('log: nothing selected → only "Select commit to view changes"', r.filesText === '' && r.empty === 'Select commit to view changes', r);
   const ctxOf = (name) => r.branchCtx.find((c) => c.ref === name);
-  check('log: HEAD row context', JSON.stringify(ctxOf('HEAD')) === JSON.stringify({ webviewSection: 'branch', ref: 'HEAD', branchKind: 'head', current: true, preventDefaultContextMenuItems: true }), ctxOf('HEAD'));
+  check('log: HEAD row context', JSON.stringify(ctxOf('HEAD')) === JSON.stringify({ webviewSection: 'branch', ref: 'HEAD', branchKind: 'head', current: true, favorite: false, preventDefaultContextMenuItems: true }), ctxOf('HEAD'));
   check('log: current local branch context', ctxOf('master')?.branchKind === 'local' && ctxOf('master')?.current === true, ctxOf('master'));
   check('log: remote branch context', ctxOf('origin/feature/log')?.branchKind === 'remote' && ctxOf('origin/feature/log')?.current === false, ctxOf('origin/feature/log'));
   check('log: folders have no branch menu', r.branchCtx.filter((c) => c.webviewSection === 'branch').length === 5, r.branchCtx.length);
@@ -623,6 +623,54 @@ try {
   check('log: toolbar New Branch from the selected branch', r[0]?.action === 'newBranch' && r[0].ref === 'origin/feature/log', r[0]);
   check('log: toolbar Update / Delete / Fetch', r[1]?.action === 'update' && r[1].branchKind === 'remote' && r[2]?.action === 'deleteBranch' && r[3]?.action === 'fetch', r.slice(1, 4));
   check('log: Delete key deletes the selected branch, never HEAD', r.length === 5 && r[4].action === 'deleteBranch' && r[4].ref === 'origin/feature/log', r);
+
+  // Favorites (★), Tags, remotes in the Branches pane.
+  r = await evaluate(`(async () => {
+    const tree = document.getElementById('lgBranchTree');
+    const rows = () => [...tree.querySelectorAll('.branch-row')];
+    const row = (name, nth = 0) => rows().filter((x) => x.querySelector('.name').textContent === name)[nth];
+    const stars = rows().filter((x) => x.querySelector('.favorite')).map((x) => JSON.parse(x.dataset.vscodeContext).ref);
+    const fav = document.getElementById('lgFavorite');
+    row('log', 0).click(); // feature/log, local
+    await wait(30);
+    const plain = { disabled: fav.disabled, title: fav.title, ctx: JSON.parse(row('log', 0).dataset.vscodeContext).favorite };
+    fav.click();
+    const posted = sent('logAction').at(-1);
+    row('master', 1).click(); // origin/master
+    await wait(30);
+    const starred = { title: fav.title, icon: fav.querySelector('.codicon').className, ctx: JSON.parse(row('master', 1).dataset.vscodeContext).favorite };
+    row('HEAD (Current Branch)').click();
+    await wait(30);
+    const headDisabled = fav.disabled;
+    const closed = rows().length;
+    row('Tags').querySelector('[data-action="twisty"]').click();
+    await wait(30);
+    const tags = rows().slice(closed).map((x) => x.querySelector('.name').textContent);
+    const tagCtx = JSON.parse(row('v0.10.0').dataset.vscodeContext);
+    row('v0.10.0').click();
+    await wait(30);
+    const tagButtons = { del: document.getElementById('lgDelete').title, favDisabled: fav.disabled };
+    tree.focus();
+    key(tree, { key: 'Delete' });
+    const del = sent('logAction').at(-1);
+    document.getElementById('lgNewBranch').click();
+    const fromTag = sent('logAction').at(-1);
+    const remoteCtx = JSON.parse(row('upstream').dataset.vscodeContext);
+    row('Tags').querySelector('[data-action="twisty"]').click(); // closed again for the checks below
+    await wait(30);
+    return { stars, plain, posted, starred, headDisabled, tags, tagCtx, tagButtons, del, fromTag, remoteCtx };
+  })()`);
+  check('log: ★ on the favorite branches (the current one keeps its own mark)', JSON.stringify(r.stars) === '["origin/master"]', r.stars);
+  check('log: ★ on the toolbar marks the selected branch as favorite', !r.plain.disabled && r.plain.title === 'Mark as Favorite' && r.plain.ctx === false
+    && r.posted?.action === 'favorite' && r.posted.ref === 'feature/log' && r.posted.branchKind === 'local', r);
+  check('log: …and unmarks a favorite one; nothing for HEAD', r.starred.title === 'Unmark as Favorite' && r.starred.icon.includes('star-full')
+    && r.starred.ctx === true && r.headDisabled, r);
+  check('log: Tags open with their twisty, in version order', JSON.stringify(r.tags) === '["v0.3.0","v0.10.0"]', r.tags);
+  check('log: a tag has its own menu', JSON.stringify(r.tagCtx) === JSON.stringify({ webviewSection: 'tag', ref: 'v0.10.0', branchKind: 'tag', current: false, preventDefaultContextMenuItems: true }), r.tagCtx);
+  check('log: on a tag the trash is Delete Tag (and Delete deletes it); New Branch starts from it; no ★', r.tagButtons.del === 'Delete Tag' && r.tagButtons.favDisabled
+    && r.del?.action === 'deleteBranch' && r.del.ref === 'v0.10.0' && r.del.branchKind === 'tag'
+    && r.fromTag?.action === 'newBranch' && r.fromTag.ref === 'v0.10.0' && r.fromTag.branchKind === 'tag', r);
+  check('log: a remote has its own menu (Fetch, Edit, Remove)', r.remoteCtx.webviewSection === 'remote' && r.remoteCtx.remote === 'upstream', r.remoteCtx);
 
   r = await evaluate(`(async () => {
     const hashOf = (i) => document.querySelector('.commit-row[data-i="' + i + '"]').dataset.vscodeContext;
@@ -1462,6 +1510,57 @@ try {
   check('history tab: Show History for Selection of another file takes the tab over', r.other.label === 'History: plan.py:3-7'
     && JSON.stringify(r.other.load) === '{"path":"packaging/plan.py","lines":[3,7]}' && r.other.head.includes('lines 3–7'), r.other);
   check('history tab: × closes it, the Log takes its place', r.closed.hidden && r.closed.log, r.closed);
+
+  // ------------------------------------------------------------ a small form dialog (Unstash Changes)
+  await open('form', 560, 270);
+  await evaluate(helpers);
+  r = await evaluate(`(async () => {
+    await wait(100);
+    const input = document.querySelector('#fFields input');
+    const opt = (id) => document.querySelector('#fFields .opt[data-id="' + id + '"]');
+    const init = {
+      hint: document.getElementById('fHint').textContent, ok: document.getElementById('fOk').textContent, focused: document.activeElement === input,
+      pop: opt('pop').getAttribute('aria-checked'), index: opt('index').getAttribute('aria-checked'),
+    };
+    opt('pop').click();
+    key(opt('pop'), { key: ' ' });
+    opt('pop').click();
+    input.value = 'feature/x';
+    input.dispatchEvent(new Event('input'));
+    const disabled = [opt('pop').classList.contains('disabled'), opt('index').classList.contains('disabled')];
+    opt('index').click(); // nothing while it doesn't apply
+    key(input, { key: 'Enter' });
+    const withBranch = sent('formOk').at(-1)?.values;
+    input.value = '';
+    input.dispatchEvent(new Event('input'));
+    key(document.getElementById('fOk'), { key: 'Enter', metaKey: true });
+    const without = sent('formOk').at(-1)?.values;
+    reply({ type: 'formInit', fields: [{ kind: 'text', id: 'name', label: 'Name:', required: 'Specify the name' }], ok: 'OK', error: 'Remote x already exists' });
+    await wait(30);
+    const error = document.getElementById('fStatus').textContent;
+    key(document.querySelector('#fFields input'), { key: 'Enter' });
+    const required = { status: document.getElementById('fStatus').textContent, oks: sent('formOk').length, hintHidden: document.getElementById('fHint').hidden };
+    reply({ type: 'formInit', fields: [{ kind: 'check', id: 'keep', label: 'Keep index' }], ok: 'Create Stash' });
+    await wait(30);
+    const box = document.querySelector('#fFields .opt');
+    box.click();
+    key(box, { key: 'Enter' });
+    const fromCheck = sent('formOk').at(-1)?.values;
+    key(document.getElementById('fCancel'), { key: 'Enter' });
+    const oksAfterButton = sent('formOk').length;
+    key(document.body, { key: 'Escape' });
+    return { init, disabled, withBranch, without, error, required, fromCheck, oksAfterButton, cancel: sent('cancel').length };
+  })()`);
+  check('form: hint, OK title, first field focused, checkboxes as given', r.init.hint.startsWith('stash@{0}') && r.init.ok === 'Unstash'
+    && r.init.focused && r.init.pop === 'false' && r.init.index === 'true', r.init);
+  check('form: a branch name turns Pop stash and Reinstate index off', r.disabled.every(Boolean), r.disabled);
+  check('form: Enter in a field is OK; checkboxes that are off count as unchecked', JSON.stringify(r.withBranch) === JSON.stringify({ branch: 'feature/x', pop: false, index: false }), r.withBranch);
+  check('form: ⌘⏎ is OK too, with the checkboxes as set (click, Space)', JSON.stringify(r.without) === JSON.stringify({ branch: '', pop: true, index: true }), r.without);
+  check('form: the extension\'s reason comes back in the status line; an empty required field stops OK', r.error === 'Remote x already exists'
+    && r.required.status === 'Specify the name' && r.required.oks === 2 && r.required.hintHidden, r);
+  check('form: Enter on a checkbox is OK too (as in a JetBrains dialog), but not on a button', JSON.stringify(r.fromCheck) === '{"keep":true}'
+    && r.oksAfterButton === 3, r);
+  check('form: Esc cancels', r.cancel === 1, r.cancel);
 
   // ------------------------------------------------------------ Conflicts dialog
   await open('conflicts', 800, 460);

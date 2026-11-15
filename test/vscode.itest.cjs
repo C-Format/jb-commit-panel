@@ -426,6 +426,75 @@ exports.run = async () => {
     const good = await commitWith('good', { ...none, reformat: true, optimizeImports: true, analyze: true, todo: true });
     check('…and with nothing to find, all of them let the commit through', good.committed && !good.asked,
       [good, subjects(2), vscode.languages.getDiagnostics(tsUri).map((d) => d.message)]);
+
+    // The small things. Forms answer through jbCommitPanel.formDialog.ok (as their OK would).
+    /** Runs a command that asks in a form, answers it; returns the form's tab as it was open. */
+    const withForm = async (command, arg, title, values) => {
+      const formPending = vscode.commands.executeCommand(command, ...(arg === undefined ? [] : [arg]));
+      await sleep(1500);
+      const tab = dialogTab(title);
+      await vscode.commands.executeCommand('jbCommitPanel.formDialog.ok', values);
+      await formPending;
+      await sleep(500);
+      return tab;
+    };
+    git('reset', '-q', '--hard');
+    git('clean', '-qfd');
+    fs.writeFileSync(path.join(ws, 'ki.txt'), 'staged\n');
+    git('add', 'ki.txt');
+    fs.writeFileSync(path.join(ws, 'ki.txt'), 'staged\nand not\n');
+    await sleep(1500); // for the watcher
+    const stashForm = await withForm('jbCommitPanel.stashChanges', undefined, 'Stash Changes', { message: 'itest keep', keepIndex: true });
+    check('Stash Changes… asks in its form; Keep index leaves the staged change staged', !!stashForm && (!modal || !stashForm.startsWith('1:'))
+      && git('stash', 'list').includes('itest keep') && git('diff', '--cached', '--name-only').trim() === 'ki.txt' && text('ki.txt') === 'staged\n',
+      [stashForm, labels(), git('stash', 'list'), git('status', '--porcelain')]);
+    git('reset', '-q', '--hard');
+    await sleep(1500);
+    const unstashForm = await withForm('jbCommitPanel.stash.branch', { hash: git('rev-parse', 'stash@{0}').trim() }, 'Unstash Changes',
+      { branch: '', pop: true, index: true });
+    check('Unstash As… with Pop stash and Reinstate index: staged again, the rest in the file, the stash gone', !!unstashForm
+      && git('diff', '--cached', '--name-only').trim() === 'ki.txt' && text('ki.txt') === 'staged\nand not\n' && !git('stash', 'list').includes('itest keep'),
+      [unstashForm, git('status', '--porcelain'), git('stash', 'list')]);
+    git('reset', '-q', '--hard');
+
+    git('tag', 'itest-push-tag');
+    await vscode.commands.executeCommand('jbCommitPanel.tag.push', { ref: 'itest-push-tag', branchKind: 'tag' });
+    check('Push Tag… sends the tag to the only remote', remoteRev('refs/tags/itest-push-tag') === git('rev-parse', 'itest-push-tag').trim(),
+      remoteRev('refs/tags/itest-push-tag'));
+
+    const originUrl = git('remote', 'get-url', 'origin').trim();
+    const editForm = await withForm('jbCommitPanel.remote.edit', { remote: 'origin' }, 'Edit Remote', { name: 'itest-origin', url: originUrl });
+    const renamedRemote = git('remote').trim();
+    await withForm('jbCommitPanel.remote.edit', { remote: 'itest-origin' }, 'Edit Remote', { name: 'origin', url: originUrl });
+    check('Edit Remote… renames a remote in its form (and back)', !!editForm && renamedRemote === 'itest-origin' && git('remote').trim() === 'origin',
+      [editForm, renamedRemote, git('remote')]);
+
+    fs.writeFileSync(path.join(ws, 'a.txt'), 'patched\n');
+    fs.writeFileSync(path.join(ws, 'patch-new.txt'), 'new in the patch\n');
+    await sleep(1500); // for the watcher
+    await vscode.commands.executeCommand('jbCommitPanel.ctx.copyPatch', { webviewSection: 'file', path: 'a.txt', paths: ['a.txt', 'patch-new.txt'] });
+    const copiedPatch = await vscode.env.clipboard.readText();
+    check('Copy as Patch to Clipboard: the changes of the selected files, a new one as new', copiedPatch.includes('diff --git a/a.txt b/a.txt')
+      && copiedPatch.includes('+patched') && copiedPatch.includes('new file mode') && copiedPatch.includes('+new in the patch'), copiedPatch.slice(0, 400));
+    git('checkout', '-q', '--', 'a.txt');
+    fs.rmSync(path.join(ws, 'patch-new.txt'));
+    let applyAsked = '';
+    await vscode.commands.executeCommand('jbCommitPanel.applyPatchFromClipboard').then(undefined, (e) => (applyAsked = String(e?.message ?? e)));
+    check('Apply Patch from Clipboard… asks first (the question can\'t show in a test)', applyAsked.includes('Apply the patch from the clipboard?'), applyAsked);
+
+    const aFile = vscode.Uri.file(path.join(ws, 'a.txt'));
+    const blameOn = () => vscode.workspace.getConfiguration('git').get('blame.editorDecoration.enabled');
+    const blameBefore = blameOn();
+    await vscode.commands.executeCommand('jbCommitPanel.annotate', aFile);
+    await sleep(500);
+    const blameAfter = blameOn();
+    await vscode.commands.executeCommand('jbCommitPanel.annotate', aFile);
+    await sleep(500);
+    check('Annotate with Git Blame shows the file and turns VS Code\'s blame on (and off again)', blameAfter !== blameBefore && blameOn() === blameBefore
+      && vscode.window.activeTextEditor?.document.uri.fsPath === aFile.fsPath, [blameBefore, blameAfter, blameOn()]);
+    let localHistoryError = '';
+    await vscode.commands.executeCommand('jbCommitPanel.localHistory.show', aFile).then(undefined, (e) => (localHistoryError = String(e)));
+    check('Local History › Show History runs', !localHistoryError, localHistoryError);
   } catch (e) {
     check('no exceptions', false, String(e?.stack ?? e));
   } finally {
