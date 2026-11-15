@@ -558,12 +558,23 @@ export class Git {
       const [headName, onto, step, total] = await Promise.all([
         read(`${dir}/head-name`), read(`${dir}/onto`), read(`${dir}/${merge ? 'msgnum' : 'next'}`), read(`${dir}/${merge ? 'end' : 'last'}`),
       ]);
+      // Stopped at an "edit" step: git writes the commit to amend (HEAD at that moment).
+      const amend = merge ? await read(`${dir}/amend`) : null;
+      let edit: OperationState['edit'];
+      if (amend) {
+        const [subject, head] = await Promise.all([
+          this.text(root, ['log', '-1', '--format=%s', amend, '--']).then((t) => t.trim(), () => ''),
+          this.text(root, ['rev-parse', '--verify', '--quiet', 'HEAD']).then((t) => t.trim(), () => ''),
+        ]);
+        edit = { hash: amend, subject, current: head === amend };
+      }
       return {
         kind: 'rebase',
         branch: headName?.startsWith('refs/heads/') ? headName.slice('refs/heads/'.length) : undefined,
         target: onto ? await this.nameOf(root, onto) : undefined,
         step: Number(step) || undefined,
         total: Number(total) || undefined,
+        ...(edit ? { edit } : {}),
       };
     }
     const mergeHead = await read('MERGE_HEAD');
@@ -1425,7 +1436,8 @@ export function rebaseTodo(steps: RebaseStep[], messageFile: (message: string) =
       lines.push(`fixup ${s.hash}`);
     } else {
       endGroup();
-      lines.push(`pick ${s.hash}`);
+      // An edit stops right after its commit; the fixups of its group and the new message come after Continue.
+      lines.push(`${s.action === 'edit' ? 'edit' : 'pick'} ${s.hash}`);
       hasTarget = true;
       message = s.message;
     }

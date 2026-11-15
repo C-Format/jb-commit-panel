@@ -11,7 +11,7 @@ import {
 } from './git';
 import type { Repository } from './gitApi';
 import { squashMessage } from './shared/messages';
-import { errorText, firstLine } from './util';
+import { errorText, firstLine, saveDirtyUnder } from './util';
 
 export type BranchKind = 'head' | 'local' | 'remote' | 'tag';
 
@@ -676,6 +676,26 @@ export class LogActions {
       }
       await git.add(root, conflicts);
     }
+    // Stopped to edit a commit: the changes of tracked files go into it (git does that with staged ones and
+    // refuses unstaged ones), after asking. Once the commit was amended or undone they are the user's to commit.
+    if (op.kind === 'rebase' && op.edit?.current && !conflicts.length) {
+      await saveDirtyUnder(root);
+      const changed = (await git.text(root, ['--no-optional-locks', 'diff', '--name-only', '-z', 'HEAD']).catch(() => ''))
+        .split('\0').filter(Boolean);
+      if (changed.length) {
+        const answer = await vscode.window.showInformationMessage(
+          `Amend the local changes into ${op.edit.hash.slice(0, 8)} ${op.edit.subject} and continue the rebase?`,
+          {
+            modal: true,
+            detail: `${changed.slice(0, 15).join('\n')}${changed.length > 15 ? `\n…and ${changed.length - 15} more` : ''}`
+              + '\n\nUnversioned files stay as they are.',
+          },
+          'Amend and Continue',
+        );
+        if (answer !== 'Amend and Continue') return;
+        await git.run(root, ['add', '-u']);
+      }
+    }
     const kind = op.kind;
     await this.run(`Continuing the ${OPERATION_NAMES[kind]}…`, (r, g) => g.continueOperation(r, kind), `Continued the ${OPERATION_NAMES[kind]}`);
   }
@@ -750,9 +770,13 @@ export async function runGitAction(
   const what = title.replace(/…$/, '');
   /** Stopped on conflicts: what to say if the Conflicts dialog can't show them. */
   let conflicted: string | undefined;
+  /** A rebase that stopped at an "edit" step (its command ends without an error). */
+  let editing: OperationState['edit'];
   try {
     await vscode.window.withProgress({ location: vscode.ProgressLocation.Window, title }, () => fn(root, git));
-    vscode.window.setStatusBarMessage(`$(check) ${done}`, 4000);
+    const op = await git.gitDir(root).then((d) => git.operationState(root, d)).catch(() => null);
+    if (op?.kind === 'rebase' && op.edit) editing = op.edit;
+    else vscode.window.setStatusBarMessage(`$(check) ${done}`, 4000);
     return true;
   } catch (e) {
     const conflicts = await git.conflicts(root).catch(() => []);
@@ -778,6 +802,12 @@ export async function runGitAction(
     if (conflicted && !(await host.resolveConflicts().catch(() => false))) {
       const answer = await vscode.window.showWarningMessage(conflicted, 'Show Local Changes');
       if (answer === 'Show Local Changes') await host.showLocalChanges();
+    }
+    // Like JetBrains' "Rebase Stopped for Editing": Local Changes, where the bar has Continue.
+    if (editing) {
+      await host.showLocalChanges();
+      void vscode.window.showInformationMessage(`Rebase stopped to edit ${editing.hash.slice(0, 8)} ${editing.subject}. `
+        + 'Change the files, then Continue in the bar above Local Changes: the changes go into this commit.');
     }
   }
 }

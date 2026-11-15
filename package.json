@@ -2,7 +2,7 @@
   "name": "jb-commit-panel",
   "displayName": "JB Commit Panel",
   "description": "JetBrains-style Git tool window: Local Changes with the diff in the panel, Commit Changes and Push Commits dialogs, Stash, and a Log with the commit graph, branches and filters.",
-  "version": "0.21.0",
+  "version": "0.22.0",
   "publisher": "DrFormat",
   "license": "MIT",
   "icon": "resources/icon.png",

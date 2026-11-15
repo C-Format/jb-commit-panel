@@ -505,6 +505,7 @@ async function main() {
     await commitChecks();
     messageHints();
     await smallThings();
+    await rebaseEdit();
 
     // Parser edge cases.
     assert.deepEqual(parseStatus(''), []);
@@ -1118,6 +1119,54 @@ async function smallThings(): Promise<void> {
   } finally {
     fs.rmSync(repo, { recursive: true, force: true });
     fs.rmSync(clone, { recursive: true, force: true });
+  }
+}
+
+/** Edit in Interactive Rebase: the rebase stops after the commit, Continue amends what was staged into it. */
+async function rebaseEdit(): Promise<void> {
+  const repo = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'jbcp-edit-')));
+  try {
+    const c = (...args: string[]) => sh(repo, ...args);
+    c('init', '-q', '-b', 'main');
+    c('config', 'user.email', 'test@example.com');
+    c('config', 'user.name', 'Test');
+    c('config', 'commit.gpgsign', 'false');
+    const hashes: string[] = [];
+    for (const n of [1, 2, 3]) {
+      write(repo, `f${n}.txt`, `${n}\n`);
+      c('add', '-A');
+      c('commit', '-q', '-m', `c${n}`);
+      hashes.push(c('rev-parse', 'HEAD').trim());
+    }
+    const gitDir = await git.gitDir(repo);
+    const range = await git.historyFrom(repo, hashes[1]);
+    assert.ok(range);
+    await git.rewriteHistory(repo, gitDir, range!.base, [{ hash: hashes[1], action: 'edit' }, { hash: hashes[2], action: 'pick' }]);
+    let op = await git.operationState(repo, gitDir);
+    assert.deepEqual(op?.edit, { hash: hashes[1], subject: 'c2', current: true }, 'stopped to edit c2, HEAD is it');
+    assert.equal(op?.kind, 'rebase');
+    // What Continue does after asking: the tracked changes staged; git amends them into the commit.
+    write(repo, 'f2.txt', '2 changed\n');
+    c('add', '-u');
+    await git.continueOperation(repo, 'rebase');
+    assert.equal(await git.operationState(repo, gitDir), null, 'the rebase is done');
+    assert.equal(c('show', 'HEAD~1:f2.txt'), '2 changed\n', 'the change went into c2');
+    assert.equal(c('log', '--format=%s', '-3'), 'c3\nc2\nc1\n', 'the messages stay');
+
+    // Amended by hand at the stop: no longer "current".
+    const again = (await git.historyFrom(repo, c('rev-parse', 'HEAD~1').trim()))!;
+    await git.rewriteHistory(repo, gitDir, again.base, [{ hash: again.commits[0].hash, action: 'edit' }, { hash: again.commits[1].hash, action: 'pick' }]);
+    c('commit', '-q', '--amend', '-m', 'c2 again');
+    op = await git.operationState(repo, gitDir);
+    assert.equal(op?.edit?.current, false, 'HEAD moved on');
+    await git.continueOperation(repo, 'rebase');
+    assert.equal(c('log', '--format=%s', '-2'), 'c3\nc2 again\n');
+
+    // An edit in a squash group: it stops after its own commit, the fixups and the message come after Continue.
+    assert.deepEqual(rebaseTodo([{ hash: 'A', action: 'edit', message: 'm' }, { hash: 'B', action: 'fixup' }], () => '/tmp/m'),
+      ['edit A', 'fixup B', `exec git commit --amend --only --allow-empty -F '/tmp/m'`]);
+  } finally {
+    fs.rmSync(repo, { recursive: true, force: true });
   }
 }
 

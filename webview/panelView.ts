@@ -396,14 +396,17 @@ export function startPanel(): void {
     $('opBar').hidden = !op;
     if (!op) return;
     const conflicts = m.files.some((f) => f.kind === 'conflict');
+    const editing = op.kind === 'rebase' && op.edit && !conflicts ? op.edit : undefined;
     const what = op.kind === 'rebase'
       ? `Rebasing ${op.branch ?? 'HEAD'} onto ${op.target ?? '…'}${op.step && op.total ? ` (${op.step}/${op.total})` : ''}`
+        + (editing ? `: stopped to edit ${editing.hash.slice(0, 8)} ${editing.subject}` : '')
       : op.kind === 'merge'
         ? `Merging ${op.target ?? '…'} into ${op.branch ?? 'HEAD'}`
         : `${op.kind === 'cherry-pick' ? 'Cherry-picking' : 'Reverting'} ${op.target ?? ''}${op.subject ? ` ${op.subject}` : ''}`;
     const hint = op.kind === 'merge'
       ? conflicts ? 'resolve the conflicts and commit' : 'commit to finish it'
-      : conflicts ? 'resolve the conflicts, then Continue' : 'Continue when ready';
+      : conflicts ? 'resolve the conflicts, then Continue'
+        : editing?.current ? 'change the files, then Continue: the changes go into this commit' : 'Continue when ready';
     $('opText').innerHTML = `<span class="op-what">${esc(what)}</span><span class="op-hint">${esc(hint)}</span>`;
     $('opText').title = `${what}: ${hint}`;
     for (const b of $('opBar').querySelectorAll<HTMLButtonElement>('[data-op]')) {

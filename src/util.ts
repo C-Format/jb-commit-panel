@@ -54,6 +54,14 @@ export async function saveDirty(root: string, paths: string[]): Promise<void> {
     .map((d) => d.save()));
 }
 
+/** Every open document of the repository with unsaved edits is saved (before git takes the working tree). */
+export async function saveDirtyUnder(root: string): Promise<void> {
+  const prefix = root.endsWith(path.sep) ? root : root + path.sep;
+  await Promise.all(vscode.workspace.textDocuments
+    .filter((d) => d.isDirty && d.uri.scheme === 'file' && d.uri.fsPath.startsWith(prefix))
+    .map((d) => d.save()));
+}
+
 /** A working-tree file for a diff: the open document when it has unsaved changes, else the file on disk. */
 export async function readWorkingFile(abs: string): Promise<Buffer> {
   const doc = vscode.workspace.textDocuments.find((d) => d.uri.scheme === 'file' && d.uri.fsPath === abs);

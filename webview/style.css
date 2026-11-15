@@ -1086,6 +1086,7 @@ body[data-view="message"], body[data-view="rebase"] {
 .rb-author { flex: none; width: 120px; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
 .rb-date { flex: none; width: 128px; overflow: hidden; color: var(--muted); }
 .act-reword .rb-action { color: var(--vscode-gitDecoration-modifiedResourceForeground); }
+.act-edit .rb-action { color: var(--vscode-charts-orange, var(--vscode-gitDecoration-modifiedResourceForeground)); }
 .act-squash .rb-action, .act-fixup .rb-action { color: var(--vscode-charts-purple, var(--vscode-gitDecoration-renamedResourceForeground)); }
 /* Squash and fixup go into the kept commit below them. */
 .act-squash .rb-subject, .act-fixup .rb-subject { padding-left: 16px; }

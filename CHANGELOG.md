@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.22.0
+
+- Interactive Rebase: **Edit** (E) stops the rebase after a commit to change it. The bar above Local Changes says where it stopped; **Continue** asks, then puts your changes into that commit and goes on.
+
 ## 0.21.0
 
 - **Create Patch…** and **Copy as Patch to Clipboard** in Local Changes (unversioned files go in as new ones); **Apply Patch…** and **Apply Patch from Clipboard…** in the panel's "…" menu and the command palette.

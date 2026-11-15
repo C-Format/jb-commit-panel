@@ -365,12 +365,19 @@ exports.run = async () => {
     await vscode.commands.executeCommand('jbCommitPanel.showHistory', aUri).then(undefined, (e) => (historyError = String(e)));
     check('Show History of a file runs', !historyError, historyError);
     const pickFirst = async (command) => {
+      const before = new Set(labels());
       const pending = vscode.commands.executeCommand(command, aUri);
-      await sleep(1500);
-      await vscode.commands.executeCommand('workbench.action.acceptSelectedQuickOpenItem');
+      // A new diff tab (one of the step before may still be open as a tab).
+      const opened = () => labels().find((l) => !before.has(l) && / ↔ Working Tree$/.test(l) && l.includes('a.txt: '));
+      // The pick shows once its list is ready (slower on a busy machine): accept until the diff window is there.
+      for (let i = 0; i < 16 && !opened(); i++) {
+        await sleep(500);
+        await vscode.commands.executeCommand('workbench.action.acceptSelectedQuickOpenItem');
+        await sleep(300);
+      }
       await pending;
-      await sleep(1500);
-      return labels().find((l) => / ↔ Working Tree$/.test(l) && l.includes('a.txt: '));
+      await sleep(1000);
+      return opened();
     };
     const byBranch = await pickFirst('jbCommitPanel.compareWithBranch');
     check('Compare with Branch… opens the diff window of the file against the working tree', !!byBranch && (!modal || !byBranch.startsWith('1:')), labels());
@@ -495,6 +502,24 @@ exports.run = async () => {
     let localHistoryError = '';
     await vscode.commands.executeCommand('jbCommitPanel.localHistory.show', aFile).then(undefined, (e) => (localHistoryError = String(e)));
     check('Local History › Show History runs', !localHistoryError, localHistoryError);
+
+    // Edit in Interactive Rebase: the rebase stops after that commit (HEAD is it), Continue goes on.
+    git('reset', '-q', '--hard');
+    const e1 = commitFile('e1.txt', 'e1');
+    const e2 = commitFile('e2.txt', 'e2');
+    const editPending = vscode.commands.executeCommand('jbCommitPanel.log.interactiveRebase', { hash: e1 });
+    await sleep(2500);
+    await vscode.commands.executeCommand('jbCommitPanel.rebaseDialog.start', [{ hash: e1, action: 'edit' }, { hash: e2, action: 'pick' }]);
+    await editPending;
+    await sleep(1000);
+    const amendFile = path.join(ws, '.git', 'rebase-merge', 'amend');
+    const stopped = fs.existsSync(amendFile) && fs.readFileSync(amendFile, 'utf8').trim() === git('rev-parse', 'HEAD').trim()
+      && subjects(1)[0] === 'e1';
+    check('Edit in Interactive Rebase stops the rebase after that commit', stopped, [subjects(2), fs.existsSync(amendFile)]);
+    await vscode.commands.executeCommand('jbCommitPanel.continueOperation');
+    await sleep(1000);
+    check('…and Continue (nothing changed) finishes it', !fs.existsSync(path.join(ws, '.git', 'rebase-merge')) && subjects(2).join() === 'e2,e1',
+      subjects(3));
   } catch (e) {
     check('no exceptions', false, String(e?.stack ?? e));
   } finally {

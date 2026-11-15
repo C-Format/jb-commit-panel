@@ -1,7 +1,8 @@
 // Interactive Rebase dialog (a modal window above VS Code), like the JetBrains one: the commits from
-// the selected one up to HEAD, newest first like the Log; what to do with each (pick, reword, squash,
+// the selected one up to HEAD, newest first like the Log; what to do with each (pick, edit, reword, squash,
 // fixup, drop) and their order; below, the message of a reworded or squashed commit; Start Rebasing.
-// Squash and fixup go into the nearest older commit that is kept (the row below).
+// Squash and fixup go into the nearest older commit that is kept (the row below). Edit stops the rebase
+// after its commit, to change it.
 import { squashMessage } from '../src/shared/messages';
 import type { RebaseAction, RebaseCommit, RebaseStep, ToWebview } from '../src/shared/protocol';
 import { $, attr, dateTime, esc, icon, post, primaryMod, tb } from './dom';
@@ -16,8 +17,9 @@ interface Item {
   squash?: { key: string; text: string };
 }
 
-const ACTIONS: Array<{ action: RebaseAction; icon: string; label: string; key: string }> = [
+const ACTIONS: Array<{ action: RebaseAction; icon: string; label: string; key: string; title?: string }> = [
   { action: 'pick', icon: 'check', label: 'Pick', key: 'P' },
+  { action: 'edit', icon: 'debug-pause', label: 'Edit', key: 'E', title: 'Stop to Edit (E): the rebase stops after this commit to change it' },
   { action: 'reword', icon: 'edit', label: 'Reword', key: 'R' },
   { action: 'squash', icon: 'combine', label: 'Squash', key: 'S' },
   { action: 'fixup', icon: 'merge-into', label: 'Fixup', key: 'F' },
@@ -37,7 +39,7 @@ export function startRebaseDialog(): void {
   document.getElementById('app')!.innerHTML = `
 <div class="rb" id="rb">
   <div class="rb-toolbar">
-    ${ACTIONS.map((a) => `<button class="tb tbtext" data-action="${a.action}" title="${attr(`${a.label} (${a.key})`)}">${icon(a.icon)}<span>${a.label}</span></button>`).join('')}
+    ${ACTIONS.map((a) => `<button class="tb tbtext" data-action="${a.action}" title="${attr(a.title ?? `${a.label} (${a.key})`)}">${icon(a.icon)}<span>${a.label}</span></button>`).join('')}
     <div class="hsep"></div>
     ${tb('rbUp', 'arrow-up', 'Move Up (⌥↑)')}
     ${tb('rbDown', 'arrow-down', 'Move Down (⌥↓)')}
@@ -103,7 +105,7 @@ export function startRebaseDialog(): void {
       if ((it.action === 'squash' || it.action === 'fixup') && !targetOf.get(it)) {
         return `"${it.commit.subject}" has no kept commit below it to ${it.action} into`;
       }
-      if (it.action === 'pick' || it.action === 'reword') {
+      if (it.action === 'pick' || it.action === 'reword' || it.action === 'edit') {
         const r = result(it, members.get(it) ?? []);
         if (!r.message.trim()) return `The message of "${it.commit.subject}" is empty`;
         if (r.changed) step.message = r.message;
@@ -166,7 +168,8 @@ export function startRebaseDialog(): void {
     } else {
       $('rbMsgTitle').textContent = it.action === 'drop' ? 'Dropped Commit'
         : (it.action === 'fixup' || it.action === 'squash') && target ? `${it.action === 'fixup' ? 'Fixed up' : 'Squashed'} into: ${target.commit.subject}`
-          : it.action === 'fixup' || it.action === 'squash' ? 'Nothing to squash into' : 'Commit Message';
+          : it.action === 'fixup' || it.action === 'squash' ? 'Nothing to squash into'
+            : it.action === 'edit' ? 'Commit Message (the rebase stops after this commit to edit it)' : 'Commit Message';
       msgEl.value = it.commit.message;
     }
   }
@@ -218,7 +221,7 @@ export function startRebaseDialog(): void {
       // Like JetBrains: several selected commits are squashed into the oldest of them.
       const oldest = sel[sel.length - 1];
       for (const it of sel) if (it !== oldest) it.action = action;
-      if (oldest.action !== 'pick' && oldest.action !== 'reword') oldest.action = 'pick';
+      if (oldest.action !== 'pick' && oldest.action !== 'reword' && oldest.action !== 'edit') oldest.action = 'pick';
     } else {
       for (const it of sel) {
         it.action = action;

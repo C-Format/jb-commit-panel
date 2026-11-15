@@ -245,10 +245,15 @@ export interface OperationState {
   total?: number;
   /** Merge: the message git prepared (MERGE_MSG without its comment lines), for the merge commit. */
   message?: string;
+  /**
+   * Rebase: stopped at an "edit" step to change this commit (`current`: it is still HEAD, not amended or
+   * undone since). Continue amends the local changes into it.
+   */
+  edit?: { hash: string; subject: string; current: boolean };
 }
 
-/** What an interactive rebase does with a commit (git's todo commands). */
-export type RebaseAction = 'pick' | 'reword' | 'squash' | 'fixup' | 'drop';
+/** What an interactive rebase does with a commit (git's todo commands; edit stops after it to change it). */
+export type RebaseAction = 'pick' | 'edit' | 'reword' | 'squash' | 'fixup' | 'drop';
 
 /**
  * A line of an interactive rebase, oldest commit first. `message` on a pick / reword is the new

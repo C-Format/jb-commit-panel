@@ -1266,9 +1266,17 @@ try {
     await wait(30);
     const pick = { what: bar.querySelector('.op-what').textContent, hint: bar.querySelector('.op-hint').textContent, buttons: buttons(), continueClass: continueClass() };
     const linkAfter = !!document.querySelector('#tree .group-link');
+    const files = STATE.files.filter((f) => f.kind !== 'conflict');
+    const op = { kind: 'rebase', branch: 'feature/log', target: 'master', step: 2, total: 5, edit: { hash: 'e1'.padEnd(40, '0'), subject: 'Фильтры камер', current: true } };
+    reply({ ...STATE, files, operation: op });
+    await wait(30);
+    const edit = { what: bar.querySelector('.op-what').textContent, hint: bar.querySelector('.op-hint').textContent, buttons: buttons(), continueClass: continueClass() };
+    reply({ ...STATE, files, operation: { ...op, edit: { ...op.edit, current: false } } });
+    await wait(30);
+    const amended = bar.querySelector('.op-hint').textContent;
     reply({ ...STATE, operation: null });
     await wait(30);
-    return { rebase, merge, pick, sent: sent('operation').map((m) => m.action), resolves: sent('resolveConflicts').length, linkText, linkAfter, hiddenAfter: bar.hidden };
+    return { rebase, merge, pick, edit, amended, sent: sent('operation').map((m) => m.action), resolves: sent('resolveConflicts').length, linkText, linkAfter, hiddenAfter: bar.hidden };
   })()`);
   check('operation bar: a stopped rebase with its progress and what to do, Resolve… first while there are conflicts', !r.rebase.hidden
     && r.rebase.what === 'Rebasing feature/log onto master (2/5)' && r.rebase.hint === 'resolve the conflicts, then Continue'
@@ -1280,6 +1288,10 @@ try {
     && r.pick.hint === 'Continue when ready' && r.pick.buttons.join() === 'continue,abort' && r.pick.continueClass === 'btn primary', r.pick);
   check('Resolve… of the bar and the "Resolve" link of the Merge Conflicts group open the Conflicts dialog', r.resolves === 2
     && r.linkText === 'Resolve' && !r.linkAfter, r);
+  check('operation bar: a rebase stopped to edit a commit says so, Continue first', r.edit.what === 'Rebasing feature/log onto master (2/5): stopped to edit e1000000 Фильтры камер'
+    && r.edit.hint === 'change the files, then Continue: the changes go into this commit' && r.edit.buttons.join() === 'continue,skip,abort'
+    && r.edit.continueClass === 'btn primary', r.edit);
+  check('operation bar: once that commit was amended (or undone), just Continue when ready', r.amended === 'Continue when ready', r.amended);
   check('operation bar: gone when nothing is in progress', r.hiddenAfter, r.hiddenAfter);
 
   // ------------------------------------------------------------ Edit Commit Message dialog
@@ -1363,6 +1375,30 @@ try {
     return { shown, written };
   })()`);
   check('rebase dialog: no message hints while only shown, hints when written', r.shown === 0 && r.written === 1, r);
+
+  // Edit (E): the rebase stops after the commit; it is kept, so it takes squashes and fixups too.
+  r = await evaluate(`(async () => {
+    const list = document.getElementById('rbList');
+    const rows = () => [...list.querySelectorAll('.rb-row')];
+    const state = () => rows().map((e) => e.className.match(/act-(\\w+)/)[1] + ':' + e.dataset.hash.slice(0, 2));
+    document.getElementById('rbReset').click();
+    rows()[4].dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    list.focus();
+    key(list, { key: 'e', code: 'KeyE' });
+    const title = document.getElementById('rbMsgTitle').textContent;
+    const readOnly = document.getElementById('rbMsg').readOnly;
+    key(list, { key: 'ArrowUp' });
+    key(list, { key: 'f', code: 'KeyF' });
+    const plan = state();
+    const button = !!document.querySelector('.rb-toolbar [data-action="edit"]');
+    document.getElementById('rbStart').click();
+    await wait(30);
+    return { title, readOnly, plan, button, steps: sent('rebaseStart').at(-1)?.steps };
+  })()`);
+  check('rebase dialog: E marks a commit to stop at for editing (a toolbar button too)', r.button && r.plan[4].startsWith('edit:') && r.readOnly
+    && r.title === 'Commit Message (the rebase stops after this commit to edit it)', r);
+  check('rebase dialog: an edited commit takes a fixup; Start sends edit, then the fixup', r.plan[3].startsWith('fixup:')
+    && r.steps?.[0]?.action === 'edit' && r.steps?.[1]?.action === 'fixup', r);
 
   r = await evaluate(`(async () => {
     const list = document.getElementById('rbList');
