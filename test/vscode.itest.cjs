@@ -565,6 +565,38 @@ exports.run = async () => {
     await vscode.commands.executeCommand('jbCommitPanel.formDialog.ok', { mode: 'merge' });
     await popup;
     check('The Git Branches popup starts with Update Project…', !!fromPopup, labels());
+
+    // Log: where a commit is (the Log loads up to it), the users of the User filter, Go To Hash/Branch/Tag
+    // and Select Period, as the Log's webview asks for them.
+    const logMsg = (m) => vscode.commands.executeCommand('jbCommitPanel.log.message', m);
+    const noFilter = { text: '', regex: false, matchCase: false };
+    const order = git('log', '--date-order', '--format=%H', '--branches', '--remotes', '--tags', 'HEAD', '--').trim().split('\n');
+    const rootCommit = git('rev-list', '--max-parents=0', 'HEAD').trim().split('\n')[0];
+    let out = await logMsg({ type: 'logLocate', requestId: 7, filter: noFilter, hash: rootCommit, label: 'root' });
+    check('Log: where a commit is in the log, by commit date as JB sorts it', out[0]?.type === 'logLocated' && out[0].requestId === 7
+      && out[0].index === order.indexOf(rootCommit) && out[0].index > 0, [out, order.length]);
+    out = await logMsg({ type: 'logLocate', requestId: 8, filter: { ...noFilter, users: ['Nobody At All'] }, hash: rootCommit, label: 'root' });
+    check('…−1 when the filters leave it out (no waiting for the notification)', out[0]?.index === -1, out);
+    out = await logMsg({ type: 'logUsersRequest' });
+    check('Log: the users for the User filter, "me" among them', out[0]?.type === 'logUsers' && out[0].me === git('config', 'user.name').trim()
+      && out[0].users.includes(out[0].me), out);
+    const goTo = logMsg({ type: 'logGoTo' });
+    await sleep(1200);
+    await vscode.commands.executeCommand('workbench.action.acceptSelectedQuickOpenItem');
+    out = await goTo;
+    check('Log: Go To Hash/Branch/Tag takes a branch from the list to its commit', out[0]?.type === 'logNavigate' && out[0].to === 'self'
+      && out[0].hash === git('rev-parse', `${out[0].label}^{commit}`).trim(), out);
+    const period = logMsg({ type: 'logPick', kind: 'date', filter: noFilter });
+    await sleep(1500);
+    const periodTab = dialogTab('Select Period');
+    await vscode.commands.executeCommand('jbCommitPanel.formDialog.ok', { since: '', until: '' });
+    await sleep(1200);
+    const askedAgain = dialogTab('Select Period');
+    await vscode.commands.executeCommand('jbCommitPanel.formDialog.ok', { since: '2026-01-01', until: '' });
+    out = await period;
+    check('Log: Select Period asks for the dates again without any, then filters since the one given', !!periodTab && !!askedAgain
+      && out[0]?.type === 'logPicked' && out[0].filter.since === '2026-01-01' && !out[0].filter.until && out[0].filter.dateLabel === 'Since 2026-01-01',
+    [periodTab, askedAgain, out]);
   } catch (e) {
     check('no exceptions', false, String(e?.stack ?? e));
   } finally {

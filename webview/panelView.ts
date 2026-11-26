@@ -1,7 +1,7 @@
 // Local Changes panel: changes tree on the left, diff preview on the right. By default commits go
 // through the Commit Changes dialog; with jbCommitPanel.nonModalCommit the tree gets checkboxes and
 // the commit form sits under it.
-import type { DiffMode, FileEntry, StateMessage, SyntaxPalette, ToWebview } from '../src/shared/protocol';
+import type { DiffMode, FileEntry, LogFilter, StateMessage, SyntaxPalette, ToWebview } from '../src/shared/protocol';
 import { ChangesTree } from './changesTree';
 import { DiffPane } from './diffPane';
 import { $, attr, dragHandle, esc, icon, post, primaryMod, tb, vscodeApi } from './dom';
@@ -36,6 +36,12 @@ interface Persisted {
 export function startPanel(): void {
   const saved = vscodeApi.getState<Partial<Persisted>>() ?? {};
   const logDefaults = defaultLogUi();
+  // Before 0.24 the Branch and User filters had one value each.
+  const oldFilter = saved.log?.filter as (LogFilter & { branch?: string; user?: string }) | undefined;
+  if (oldFilter?.branch && !oldFilter.branches) oldFilter.branches = [oldFilter.branch];
+  if (oldFilter?.user && !oldFilter.users) oldFilter.users = [oldFilter.user];
+  delete oldFilter?.branch;
+  delete oldFilter?.user;
   const ui: Persisted = {
     leftWidth: 420,
     mode: 'unified',

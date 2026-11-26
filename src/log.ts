@@ -6,8 +6,9 @@ import * as vscode from 'vscode';
 import type { CommitDiff } from './diffWindow';
 import type { CombinedRevs, Git, LogQuery } from './git';
 import type { IconResolver } from './icons';
-import type { CommitDetails, FileEntry, FromWebview, LogFilter, RefsInfo, ToWebview } from './shared/protocol';
+import type { CommitDetails, FileEntry, FormQuestion, FormValues, FromWebview, LogFilter, RefsInfo, ToWebview } from './shared/protocol';
 import { errorText } from './util';
+import type { AnswerCheck } from './historyDialogs';
 
 /** Several selected commits: their changes together are shown for up to this many. */
 const MAX_COMBINED = 100;
@@ -46,6 +47,8 @@ export interface LogHost {
   showDiff(diff: CommitDiff): Promise<void>;
   /** The workspace's memory (favorite branches, kept per project like JetBrains). */
   readonly state: vscode.Memento;
+  /** A form dialog; `check` can refuse an answer (the form stays open with the reason). */
+  askForm(title: string, q: FormQuestion, check?: AnswerCheck<FormValues>): Promise<FormValues | undefined>;
 }
 
 type LogMessage = Extract<FromWebview, { type: `log${string}` } | { type: 'copy' }>;
@@ -80,6 +83,15 @@ export class GitLog {
         break;
       case 'logPick':
         await this.pick(m.kind, m.filter);
+        break;
+      case 'logLocate':
+        await this.locate(m.requestId, m.filter, m.hash, m.label);
+        break;
+      case 'logUsersRequest':
+        await this.sendUsers();
+        break;
+      case 'logGoTo':
+        await this.goTo();
         break;
       case 'logShowDiff':
         if (m.hashes && m.hashes.length > 1) await this.showDiffMany(m.hashes, m.path);
@@ -162,24 +174,77 @@ export class GitLog {
       this.host.post({ type: 'logCommits', requestId, skip, commits: [], hasMore: false, error: 'No Git repository in this workspace' });
       return;
     }
-    const query: LogQuery = {
-      ref: filter.compare ? `${filter.compare.base}..${filter.compare.head}` : filter.branch,
-      text: filter.text.trim() || undefined,
-      regex: filter.regex,
-      matchCase: filter.matchCase,
-      author: filter.user,
-      since: filter.since,
-      until: filter.until,
-      paths: filter.paths,
-      skip,
-      count,
-    };
+    const query: LogQuery = { ...queryOf(filter), skip, count };
     try {
       const { commits, hasMore } = await this.host.git().log(root, query);
       this.host.post({ type: 'logCommits', requestId, skip, commits, hasMore });
     } catch (e) {
       this.host.post({ type: 'logCommits', requestId, skip, commits: [], hasMore: false, error: errorText(e) });
     }
+  }
+
+  /**
+   * Where a commit is in the log as filtered now, for the webview to load up to it. Not there: says so, and
+   * when filters are what leave it out offers to reset them (JB style: "… doesn't match the filters").
+   */
+  private async locate(requestId: number, filter: LogFilter, hash: string, label: string): Promise<void> {
+    const root = this.host.root();
+    if (!root) return;
+    const git = this.host.git();
+    const index = await git.logIndex(root, queryOf(filter), hash);
+    this.host.post({ type: 'logLocated', requestId, hash, index });
+    if (index >= 0) return;
+    const unfiltered = await git.logIndex(root, {}, hash);
+    if (unfiltered < 0) {
+      void vscode.window.showInformationMessage(`${label} is not in the log: no branch or tag leads to it.`);
+      return;
+    }
+    // Not awaited: the Log's other messages go on while the notification waits.
+    void vscode.window.showInformationMessage(`${label} doesn't match the filters.`, 'Reset Filters').then((answer) => {
+      if (answer === 'Reset Filters') this.host.post({ type: 'logResetFilters', hash, label });
+    });
+  }
+
+  /** The authors of the repository for the User filter, and the user's own name for "me". */
+  private async sendUsers(): Promise<void> {
+    const root = this.host.root();
+    if (!root) return;
+    const git = this.host.git();
+    const [users, me] = await Promise.all([git.authors(root).catch(() => []), git.userName(root).catch(() => undefined)]);
+    this.host.post({ type: 'logUsers', users, me: me || undefined });
+  }
+
+  /** ⌘F in the Log, JB style Go To Hash/Branch/Tag: a branch or tag from the list, or any revision typed in. */
+  private async goTo(): Promise<void> {
+    const root = this.host.root();
+    if (!root) return;
+    const git = this.host.git();
+    const refs = await git.refs(root);
+    type Item = vscode.QuickPickItem & { ref: string };
+    const qp = vscode.window.createQuickPick<Item>();
+    qp.title = 'Go To Hash/Branch/Tag';
+    qp.placeholder = 'Enter hash or branch/tag name';
+    qp.items = [
+      ...refs.local.map((b) => ({ label: `$(git-branch) ${b.name}`, ref: b.name })),
+      ...refs.remote.map((b) => ({ label: `$(cloud) ${b.name}`, ref: b.name })),
+      ...refs.tags.map((t) => ({ label: `$(tag) ${t.name}`, ref: t.name })),
+    ];
+    const typed = await new Promise<string | undefined>((resolve) => {
+      qp.onDidAccept(() => {
+        resolve(qp.selectedItems[0]?.ref ?? qp.value.trim());
+        qp.hide();
+      });
+      qp.onDidHide(() => resolve(undefined));
+      qp.show();
+    });
+    qp.dispose();
+    if (!typed) return;
+    const hash = (await git.text(root, ['rev-parse', '--verify', '--quiet', `${typed}^{commit}`]).catch(() => '')).trim();
+    if (!hash) {
+      void vscode.window.showWarningMessage(`'${typed}' is not a hash, a branch or a tag.`);
+      return;
+    }
+    this.host.post({ type: 'logNavigate', hash, to: 'self', label: typed });
   }
 
   private async select(hash: string): Promise<void> {
@@ -320,85 +385,105 @@ export class GitLog {
     });
   }
 
-  // ------------------------------------------------------------ filter pickers
+  // ------------------------------------------------------------ "Select…" of the filter drop-downs
 
   private async pick(kind: 'branch' | 'user' | 'date' | 'paths', filter: LogFilter): Promise<void> {
     const root = this.host.root();
     if (!root) return;
     let picked: Partial<LogFilter> | undefined;
-    if (kind === 'branch') picked = await this.pickBranch(root, filter);
-    else if (kind === 'user') picked = await this.pickUser(root, filter);
-    else if (kind === 'date') picked = await pickDate(filter);
-    else picked = await pickPaths(root, filter);
+    if (kind === 'branch') picked = await this.pickBranches(root, filter);
+    else if (kind === 'user') picked = await this.pickUsers(root, filter);
+    else if (kind === 'date') picked = await this.pickPeriod(filter);
+    else picked = await pickPaths(root);
     if (picked) this.host.post({ type: 'logPicked', kind, filter: picked });
   }
 
-  private async pickBranch(root: string, filter: LogFilter): Promise<Partial<LogFilter> | undefined> {
+  /** Several branches or tags (JB style: one per line); none checked means all branches. */
+  private async pickBranches(root: string, filter: LogFilter): Promise<Partial<LogFilter> | undefined> {
     const refs = await this.host.git().refs(root);
+    const chosen = new Set(filter.branches ?? []);
     type Item = vscode.QuickPickItem & { ref?: string };
     const sep = (label: string): Item => ({ label, kind: vscode.QuickPickItemKind.Separator });
-    const item = (label: string, ref: string | undefined, description?: string): Item => ({
-      label, ref, description, picked: filter.branch === ref,
-    });
+    const item = (ref: string, label = ref, description?: string): Item => ({ label, ref, description, picked: chosen.has(ref) });
     const items: Item[] = [
-      item('All branches', undefined),
-      item('HEAD (Current Branch)', 'HEAD', refs.head.branch ?? undefined),
+      item('HEAD', 'HEAD', refs.head.branch ?? undefined),
       sep('Local'),
       ...refs.local.map((b) => item(b.name, b.name, b.name === refs.head.branch ? 'current' : undefined)),
-      sep('Remote'),
-      ...refs.remote.map((b) => item(b.name, b.name)),
     ];
-    if (refs.tags.length) items.push(sep('Tags'), ...refs.tags.map((t) => item(t.name, t.name)));
-    const pick = await vscode.window.showQuickPick(items, { title: 'Filter by Branch', placeHolder: 'Branch or tag' });
-    return pick && { branch: pick.ref, compare: undefined };
+    if (refs.remote.length) items.push(sep('Remote'), ...refs.remote.map((b) => item(b.name)));
+    if (refs.tags.length) items.push(sep('Tags'), ...refs.tags.map((t) => item(t.name)));
+    const picks = await vscode.window.showQuickPick(items, {
+      title: 'Filter by Branches', placeHolder: 'Check the branches and tags to show', canPickMany: true,
+    });
+    if (!picks) return undefined;
+    const branches = picks.map((p) => p.ref!).filter(Boolean);
+    return { branches: branches.length ? branches : undefined, compare: undefined };
   }
 
-  private async pickUser(root: string, filter: LogFilter): Promise<Partial<LogFilter> | undefined> {
+  /** Several users; none checked means everyone. */
+  private async pickUsers(root: string, filter: LogFilter): Promise<Partial<LogFilter> | undefined> {
     const git = this.host.git();
     const [authors, me] = await Promise.all([git.authors(root), git.userName(root)]);
-    type Item = vscode.QuickPickItem & { user?: string };
-    const items: Item[] = [{ label: 'All users', user: undefined }];
-    if (me) items.push({ label: 'me', description: me, user: me });
-    for (const a of authors) if (a !== me) items.push({ label: a, user: a });
-    for (const i of items) i.picked = i.user === filter.user;
-    const pick = await vscode.window.showQuickPick(items, { title: 'Filter by User', placeHolder: 'User name', matchOnDescription: true });
-    return pick && { user: pick.user };
+    const chosen = new Set(filter.users ?? []);
+    type Item = vscode.QuickPickItem & { user: string };
+    const items: Item[] = [];
+    if (me) items.push({ label: 'me', description: me, user: me, picked: chosen.has(me) });
+    for (const a of authors) if (a !== me) items.push({ label: a, user: a, picked: chosen.has(a) });
+    const picks = await vscode.window.showQuickPick(items, {
+      title: 'Filter by Users', placeHolder: 'Check the users whose commits to show', canPickMany: true, matchOnDescription: true,
+    });
+    if (!picks) return undefined;
+    return { users: picks.length ? picks.map((p) => p.user) : undefined };
+  }
+
+  /** Select Period (JB style): since and/or until a date. */
+  private async pickPeriod(filter: LogFilter): Promise<Partial<LogFilter> | undefined> {
+    const day = (v: unknown) => /^(\d{4}-\d{2}-\d{2})/.exec(String(v ?? ''))?.[1] ?? '';
+    const answer = await this.host.askForm('Select Period', {
+      hint: 'Commits made in this period; an empty date sets no limit on that side.',
+      fields: [
+        { kind: 'date', id: 'since', label: 'From:', value: day(filter.since) },
+        { kind: 'date', id: 'until', label: 'To:', value: day(filter.until) },
+      ],
+      ok: 'OK',
+    }, (v) => {
+      const since = day(v.since);
+      const until = day(v.until);
+      if (!since && !until) return 'Choose at least one date';
+      if (since && until && since > until) return 'The period ends before it starts';
+      return undefined;
+    });
+    if (!answer) return undefined;
+    const since = day(answer.since);
+    const until = day(answer.until);
+    return {
+      since: since || undefined,
+      // "To" a day takes that whole day in.
+      until: until ? `${until} 23:59:59` : undefined,
+      dateLabel: since && until ? `${since} – ${until}` : since ? `Since ${since}` : `Until ${until}`,
+    };
   }
 }
 
-async function pickDate(filter: LogFilter): Promise<Partial<LogFilter> | undefined> {
-  type Item = vscode.QuickPickItem & { since?: string };
-  const items: Item[] = [
-    { label: 'All dates' },
-    { label: 'Last 24 hours', since: '24 hours ago' },
-    { label: 'Last 7 days', since: '7 days ago' },
-    { label: 'Last 30 days', since: '30 days ago' },
-    { label: 'Last year', since: '1 year ago' },
-    { label: 'Select…', description: 'commits since a date' },
-  ];
-  for (const i of items) i.picked = i.since !== undefined && i.since === filter.since;
-  const pick = await vscode.window.showQuickPick(items, { title: 'Filter by Date' });
-  if (!pick) return undefined;
-  if (pick.label === 'All dates') return { since: undefined, until: undefined, dateLabel: undefined };
-  if (pick.since) return { since: pick.since, until: undefined, dateLabel: pick.label };
-  const value = await vscode.window.showInputBox({
-    title: 'Commits Since',
-    prompt: 'Date as YYYY-MM-DD',
-    value: /^\d{4}-\d{2}-\d{2}$/.test(filter.since ?? '') ? filter.since : new Date().toISOString().slice(0, 10),
-    validateInput: (v) => (/^\d{4}-\d{2}-\d{2}$/.test(v.trim()) && !Number.isNaN(Date.parse(v.trim())) ? undefined : 'YYYY-MM-DD'),
-  });
-  return value ? { since: value.trim(), until: undefined, dateLabel: `Since ${value.trim()}` } : undefined;
+/** The git log query of a filter of the Log. */
+function queryOf(filter: LogFilter): Omit<LogQuery, 'skip' | 'count'> {
+  return {
+    refs: filter.compare ? [`${filter.compare.base}..${filter.compare.head}`] : filter.branches,
+    text: filter.text.trim() || undefined,
+    regex: filter.regex,
+    matchCase: filter.matchCase,
+    authors: filter.users,
+    since: filter.since,
+    until: filter.until,
+    paths: filter.paths,
+    order: filter.order === 'topo' ? 'topo' : 'date',
+    firstParent: filter.firstParent,
+    noMerges: filter.noMerges,
+  };
 }
 
-async function pickPaths(root: string, filter: LogFilter): Promise<Partial<LogFilter> | undefined> {
-  if (filter.paths?.length) {
-    const action = await vscode.window.showQuickPick(
-      [{ label: 'All paths' }, { label: 'Select files or folders…' }],
-      { title: 'Filter by Paths', placeHolder: filter.paths.join(', ') },
-    );
-    if (!action) return undefined;
-    if (action.label === 'All paths') return { paths: undefined };
-  }
+/** Files and folders to show the commits of (the Paths filter's Select…). */
+async function pickPaths(root: string): Promise<Partial<LogFilter> | undefined> {
   const uris = await vscode.window.showOpenDialog({
     defaultUri: vscode.Uri.file(root),
     canSelectFiles: true,

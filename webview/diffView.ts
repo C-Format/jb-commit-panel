@@ -1,6 +1,6 @@
 // Diff window of a commit (a modal window above VS Code): the commit's files on the left and the
 // diff of the selected one on the right, like the diff window JetBrains IDEs open from the Log.
-import type { DiffMode, DiffWindowPrefs, ToWebview } from '../src/shared/protocol';
+import type { DiffMode, DiffSettings, DiffWindowPrefs, ToWebview } from '../src/shared/protocol';
 import { ChangesTree } from './changesTree';
 import { DiffPane } from './diffPane';
 import { $, dragHandle, post, tb } from './dom';
@@ -13,7 +13,11 @@ export function startDiffWindow(): void {
     mode: 'split' as DiffMode,
     collapse: true,
     listWidth: 260,
+    settings: undefined as DiffSettings | undefined,
   };
+  const prefsOf = (): DiffWindowPrefs => ({
+    mode: ui.mode, collapse: ui.collapse, groupByDir: ui.groupByDir, listWidth: ui.listWidth, settings: ui.settings,
+  });
   let prefsTimer: number | undefined;
   let lastPrefs = '';
 
@@ -36,7 +40,7 @@ export function startDiffWindow(): void {
   function savePrefs(): void {
     clearTimeout(prefsTimer);
     prefsTimer = window.setTimeout(() => {
-      const prefs: DiffWindowPrefs = { mode: ui.mode, collapse: ui.collapse, groupByDir: ui.groupByDir, listWidth: ui.listWidth };
+      const prefs = prefsOf();
       const json = JSON.stringify(prefs);
       if (json === lastPrefs) return;
       lastPrefs = json;
@@ -129,7 +133,8 @@ export function startDiffWindow(): void {
         if (typeof p.collapse === 'boolean') ui.collapse = p.collapse;
         if (typeof p.groupByDir === 'boolean') ui.groupByDir = p.groupByDir;
         if (typeof p.listWidth === 'number' && p.listWidth >= 160) ui.listWidth = p.listWidth;
-        lastPrefs = JSON.stringify({ mode: ui.mode, collapse: ui.collapse, groupByDir: ui.groupByDir, listWidth: ui.listWidth });
+        if (p.settings && typeof p.settings === 'object') ui.settings = p.settings;
+        lastPrefs = JSON.stringify(prefsOf());
         $('iconCss').textContent = m.iconCss;
         diff.syncButtons();
         applyLayout();

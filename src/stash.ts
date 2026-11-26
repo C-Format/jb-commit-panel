@@ -8,6 +8,7 @@ import type { IconResolver } from './icons';
 import { runGitAction } from './logActions';
 import type { FileEntry, FormQuestion, FormValues, FromWebview, StashAction, StashEntry, ToWebview } from './shared/protocol';
 import { errorText, makeDiff, MAX_DIFF_BYTES } from './util';
+import type { AnswerCheck } from './historyDialogs';
 
 export interface StashHost {
   git(): Git;
@@ -24,7 +25,8 @@ export interface StashHost {
   /** The Conflicts dialog after an apply / pop that stopped on conflicts. */
   resolveConflicts(): Promise<boolean>;
   /** A small form dialog (Stash Changes, Unstash Changes): the values, or undefined when cancelled. */
-  askForm(title: string, q: FormQuestion): Promise<FormValues | undefined>;
+  /** A form dialog; `check` can refuse an answer (the form stays open with the reason). */
+  askForm(title: string, q: FormQuestion, check?: AnswerCheck<FormValues>): Promise<FormValues | undefined>;
 }
 
 type StashMessage = Extract<FromWebview, { type: `stash${string}` }>;
@@ -243,32 +245,22 @@ export class StashController {
     if (!root) return;
     const git = this.host.git();
     const existing = new Set((await git.refs(root)).local.map((b) => b.name));
-    let values: FormValues = { branch: '', pop: false, index: false };
-    let error: string | undefined;
-    for (;;) {
-      const answer = await this.host.askForm('Unstash Changes', {
-        hint: `${stash.ref}  ${stash.message}`,
-        fields: [
-          {
-            kind: 'text', id: 'branch', label: 'As new branch:', value: String(values.branch), placeholder: 'Optional',
-            disables: ['pop', 'index'],
-          },
-          { kind: 'check', id: 'pop', label: 'Pop stash', checked: values.pop === true, title: 'Drop the stash once it is applied' },
-          {
-            kind: 'check', id: 'index', label: 'Reinstate index', checked: values.index === true,
-            title: 'What was staged is staged again (git stash apply --index)',
-          },
-        ],
-        ok: 'Unstash',
-        error,
-      });
-      if (!answer) return;
-      values = answer;
-      const branch = String(answer.branch).trim();
-      if (branch && existing.has(branch)) error = `Branch ${branch} already exists`;
-      else if (branch && !(await git.isValidBranchName(root, branch))) error = 'Not a valid branch name';
-      else break;
-    }
+    // The branch name is checked while the form is open: a wrong one stays there with the reason.
+    const values = await this.host.askForm('Unstash Changes', {
+      hint: `${stash.ref}  ${stash.message}`,
+      fields: [
+        { kind: 'text', id: 'branch', label: 'As new branch:', value: '', placeholder: 'Optional', disables: ['pop', 'index'] },
+        { kind: 'check', id: 'pop', label: 'Pop stash', checked: false, title: 'Drop the stash once it is applied' },
+        { kind: 'check', id: 'index', label: 'Reinstate index', checked: false, title: 'What was staged is staged again (git stash apply --index)' },
+      ],
+      ok: 'Unstash',
+    }, async (v) => {
+      const branch = String(v.branch).trim();
+      if (branch && existing.has(branch)) return `Branch ${branch} already exists`;
+      if (branch && !(await git.isValidBranchName(root, branch))) return 'Not a valid branch name';
+      return undefined;
+    });
+    if (!values) return;
     const branch = String(values.branch).trim();
     const pop = values.pop === true;
     const index = values.index === true;

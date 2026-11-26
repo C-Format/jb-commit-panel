@@ -6,11 +6,26 @@ import type {
 import { ChangesTree } from './changesTree';
 import { $, attr, dateFmt, dateTime, dragHandle, esc, icon, isMac, post, primaryMod, tb, timeFmt } from './dom';
 import { DOT_ROW, GraphBuilder, graphSvg, type GraphRow } from './graph';
+import { openPopup, type Popup, type PopupItem, togglePopup } from './popup';
 
 const PAGE = 1000;
 const ROW_HEIGHT = 24;
 /** Several selected commits: the details of up to this many are listed. */
 const MAX_INFO = 50;
+/** Values of a filter in the Recent group of its drop-down. */
+const MAX_RECENT = 5;
+/** A filter's value on its button is cut to this many characters (JB style). */
+const MAX_LABEL = 20;
+
+type RecentKey = 'branches' | 'users' | 'paths';
+
+/** Date filter presets: the label on the button and git's --since. */
+const DATE_PRESETS: Array<[label: string, since: string]> = [
+  ['Last 24 hours', '24 hours ago'],
+  ['Last 7 days', '7 days ago'],
+  ['Last 30 days', '30 days ago'],
+  ['Last year', '1 year ago'],
+];
 
 export interface LogUiState {
   branchesVisible: boolean;
@@ -24,6 +39,8 @@ export interface LogUiState {
   /** The Tags group of the Branches pane is open (closed at first: there may be many). */
   tagsExpanded?: boolean;
   filter: LogFilter;
+  /** Filter values used lately, newest first: the Recent group of the Branch, User and Paths drop-downs. */
+  recent?: Partial<Record<RecentKey, string[][]>>;
 }
 
 export const defaultLogUi = (): LogUiState => ({
@@ -87,6 +104,18 @@ export class LogView {
   private readonly list: HTMLElement;
   private started = false;
   private scrollToTop = false;
+  /** The authors for the User filter, asked for the first time it opens. */
+  private users: { users: string[]; me?: string } | null = null;
+  private usersAsked = false;
+  /** The User drop-down while it waits for the authors, and how to fill it. */
+  private usersPopup: { popup: Popup; build: () => PopupItem[] } | null = null;
+  /**
+   * A commit to show (a branch clicked in the Branches pane, Go to Parent, Go To Hash/Branch/Tag) that may not be
+   * loaded yet: `asked` is the request for where it is, `index` the answer, then the log loads up to there.
+   */
+  private target: { hash: string; label: string; asked?: number; index?: number } | null = null;
+  private locateSeq = 0;
+  private branchTimer?: number;
 
   constructor(private readonly host: HTMLElement, private readonly ui: LogUiState, private readonly persist: () => void) {
     host.innerHTML = `
@@ -118,8 +147,10 @@ export class LogView {
       <button class="filter-btn" id="lgf-user" data-kind="user"></button>
       <button class="filter-btn" id="lgf-date" data-kind="date"></button>
       <button class="filter-btn" id="lgf-paths" data-kind="paths"></button>
+      ${tb('lgGraphOptions', 'sort-precedence', 'Graph Options')}
       <span class="spacer"></span>
       ${tb('lgRefresh', 'refresh', 'Refresh')}
+      ${tb('lgGoTo', 'search', 'Go To Hash/Branch/Tag (⌘F)')}
     </div>
     <div class="compare-bar" id="lgCompareBar" hidden>
       <span class="codicon codicon-git-compare"></span><span class="compare-text" id="lgCompareText"></span>
@@ -220,6 +251,8 @@ export class LogView {
         this.onCommits(m);
         return true;
       case 'logChanged':
+        this.users = null;
+        this.usersAsked = false;
         if (this.started) {
           post({ type: 'logRefsRequest' });
           this.reload();
@@ -240,28 +273,62 @@ export class LogView {
         }
         return true;
       case 'logNavigate': {
+        if (m.to === 'self') {
+          // Not loaded yet (Show All Affected Files before the first page, Go To Hash/Branch/Tag): loaded up to it.
+          this.revealOrLoad(m.hash, m.label ?? m.hash.slice(0, 8));
+          return true;
+        }
         const c = this.commits[this.byHash.get(m.hash) ?? -1];
-        const target = m.to === 'self' ? c?.hash : m.to === 'parent'
-          ? c?.parents[0]
-          : this.commits.find((x) => x.parents.includes(m.hash))?.hash;
-        if (target) this.reveal(target);
-        // Show All Affected Files before the first page came: once it is there.
-        else if (m.to === 'self') this.pendingReveal = m.hash;
+        if (m.to === 'parent') {
+          if (c?.parents[0]) this.revealOrLoad(c.parents[0], c.parents[0].slice(0, 8));
+        } else {
+          // Children come before their parents: a child is loaded if there is one.
+          const child = this.commits.find((x) => x.parents.includes(m.hash))?.hash;
+          if (child) this.reveal(child);
+        }
         return true;
       }
+      case 'logLocated': {
+        const t = this.target;
+        if (t && t.asked === m.requestId && t.hash === m.hash) {
+          t.index = m.index;
+          this.continueReveal();
+        }
+        return true;
+      }
+      case 'logResetFilters': {
+        const f = this.ui.filter;
+        Object.assign(f, {
+          text: '', branches: undefined, compare: undefined, users: undefined, since: undefined, until: undefined,
+          dateLabel: undefined, paths: undefined, firstParent: undefined, noMerges: undefined,
+        });
+        $<HTMLInputElement>('lgText').value = '';
+        this.persist();
+        this.syncFilterUi();
+        this.reload(true);
+        this.target = { hash: m.hash, label: m.label };
+        return true;
+      }
+      case 'logUsers':
+        this.users = { users: m.users, me: m.me };
+        if (this.usersPopup && openPopup() === this.usersPopup.popup) this.usersPopup.popup.update(this.usersPopup.build());
+        return true;
       case 'logPicked': {
         // Clear what was picked over first: "All branches" etc. come without the field (JSON drops undefined).
         const f = this.ui.filter;
         if (m.kind === 'branch') {
-          f.branch = undefined;
+          f.branches = undefined;
           f.compare = undefined;
-        } else if (m.kind === 'user') f.user = undefined;
+        } else if (m.kind === 'user') f.users = undefined;
         else if (m.kind === 'date') {
           f.since = undefined;
           f.until = undefined;
           f.dateLabel = undefined;
         } else f.paths = undefined;
         Object.assign(f, m.filter);
+        if (m.kind === 'branch' && f.branches?.length) this.remember('branches', f.branches);
+        if (m.kind === 'user' && f.users?.length) this.remember('users', f.users);
+        if (m.kind === 'paths' && f.paths?.length) this.remember('paths', f.paths);
         this.persist();
         this.syncFilterUi();
         this.reload(true);
@@ -269,7 +336,7 @@ export class LogView {
       }
       case 'logCompare':
         this.ui.filter.compare = { base: m.base, head: m.head };
-        this.ui.filter.branch = undefined;
+        this.ui.filter.branches = undefined;
         this.persist();
         this.syncFilterUi();
         this.reload(true);
@@ -285,6 +352,7 @@ export class LogView {
   /** `fromTop`: the filters changed, so start at the newest commit; otherwise keep the scroll position. */
   private reload(fromTop = false): void {
     this.scrollToTop = fromTop;
+    this.target = null;
     this.requestSeq++;
     this.loading = true;
     this.loadError = null;
@@ -303,10 +371,10 @@ export class LogView {
     return { ...f, paths: f.paths && [...f.paths] };
   }
 
-  /** Text, user, date and path filters leave most parents out of the list: no lines then. */
+  /** Text, user, date and path filters (and No Merges) leave most parents out of the list: no lines then. */
   private filtered(): boolean {
     const f = this.ui.filter;
-    return !!(f.text.trim() || f.user || f.since || f.until || f.paths?.length);
+    return !!(f.text.trim() || f.users?.length || f.since || f.until || f.paths?.length || f.noMerges);
   }
 
   private onCommits(m: Extract<ToWebview, { type: 'logCommits' }>): void {
@@ -322,10 +390,12 @@ export class LogView {
       return; // a stale page
     }
     const dots = this.filtered();
+    // First Parent: the lines follow the first parents only, the other parents aren't in the list.
+    const firstParent = !!this.ui.filter.firstParent;
     for (const c of m.commits) {
       this.byHash.set(c.hash, this.commits.length);
       this.commits.push(c);
-      this.rows.push(dots ? DOT_ROW : this.graph.add(c.hash, c.parents));
+      this.rows.push(dots ? DOT_ROW : this.graph.add(c.hash, firstParent ? c.parents.slice(0, 1) : c.parents));
     }
     this.hasMore = m.hasMore;
     $('lgSpacer').style.height = `${this.commits.length * ROW_HEIGHT}px`;
@@ -343,7 +413,7 @@ export class LogView {
       }
     }
     this.render();
-    if (this.pendingReveal && this.reveal(this.pendingReveal)) this.pendingReveal = undefined;
+    this.continueReveal();
   }
 
   // ---------------------------------------------------------------- commit list
@@ -358,7 +428,7 @@ export class LogView {
       const compare = this.ui.filter.compare;
       empty.textContent = this.loadError
         ?? (compare ? `No commits in ${compare.head} that are not in ${compare.base}`
-          : this.filtered() || this.ui.filter.branch ? 'No commits matching the filters' : 'No commits yet');
+          : this.filtered() || this.ui.filter.branches?.length ? 'No commits matching the filters' : 'No commits yet');
       return;
     }
     empty.hidden = true;
@@ -473,6 +543,12 @@ export class LogView {
       } else if (primaryMod(e) && !e.altKey && e.code === 'KeyA') {
         e.preventDefault();
         this.selectAll();
+        return;
+      } else if (primaryMod(e) && !e.altKey && !e.shiftKey && e.code === 'KeyF') {
+        // JB style: Go To Hash/Branch/Tag.
+        e.preventDefault();
+        e.stopPropagation();
+        post({ type: 'logGoTo' });
         return;
       } else if (e.key === 'F2') {
         // JetBrains: Edit Commit Message, for one commit.
@@ -610,10 +686,7 @@ export class LogView {
     $('lgInfo').innerHTML = '<div class="placeholder">Commit details</div>';
   }
 
-  /** Scrolls to a commit and selects it (a branch picked in the Branches pane). */
-  /** A commit to select as soon as a page has it (Show All Affected Files from the History tab). */
-  private pendingReveal?: string;
-
+  /** Scrolls to a commit and selects it, if it is loaded. */
   private reveal(hash: string): boolean {
     const i = this.byHash.get(hash);
     if (i === undefined) return false;
@@ -621,6 +694,40 @@ export class LogView {
     this.selectIndex(i);
     this.render();
     return true;
+  }
+
+  /** Shows a commit, loading the log up to it first when it isn't loaded yet (JB style: navigate to a branch head). */
+  private revealOrLoad(hash: string, label: string): void {
+    this.target = { hash, label };
+    this.continueReveal();
+  }
+
+  /** The next step towards the commit to show: select it, wait for the page on its way, ask where it is, load up to it. */
+  private continueReveal(): void {
+    const t = this.target;
+    if (!t) return;
+    if (this.reveal(t.hash)) {
+      this.target = null;
+      return;
+    }
+    if (this.loading) return; // again when the page is here
+    if (t.index === undefined) {
+      if (t.asked === undefined) {
+        t.asked = ++this.locateSeq;
+        post({ type: 'logLocate', requestId: t.asked, filter: this.filterCopy(), hash: t.hash, label: t.label });
+      }
+      return;
+    }
+    // Not in the log as filtered (the extension says so), or nothing more to load.
+    if (t.index < this.commits.length || !this.hasMore) {
+      this.target = null;
+      return;
+    }
+    this.loading = true;
+    post({
+      type: 'logLoad', requestId: this.requestSeq, filter: this.filterCopy(), skip: this.commits.length,
+      count: t.index - this.commits.length + 1 + 100,
+    });
   }
 
   /**
@@ -736,18 +843,24 @@ export class LogView {
       });
     }
     for (const kind of ['branch', 'user', 'date', 'paths'] as const) {
-      $(`lgf-${kind}`).addEventListener('click', (e) => {
+      const button = $(`lgf-${kind}`);
+      button.setAttribute('aria-haspopup', 'menu');
+      button.addEventListener('click', (e) => {
         if ((e.target as HTMLElement).closest('[data-clear]')) {
+          if (openPopup()?.anchor === button) openPopup()?.close(false);
           this.clearFilter(kind);
           return;
         }
-        post({ type: 'logPick', kind, filter: this.filterCopy() });
+        this.openFilter(kind, button);
       });
     }
+    $('lgGraphOptions').setAttribute('aria-haspopup', 'menu');
+    $('lgGraphOptions').addEventListener('click', () => this.openGraphOptions($('lgGraphOptions')));
     $('lgRefresh').addEventListener('click', () => {
       post({ type: 'logRefsRequest' });
       this.reload();
     });
+    $('lgGoTo').addEventListener('click', () => post({ type: 'logGoTo' }));
     $('lgNewBranch').addEventListener('click', () => {
       const t = this.selectedBranchTarget();
       post({ type: 'logAction', action: 'newBranch', ref: t?.ref ?? 'HEAD', branchKind: t?.branchKind });
@@ -808,12 +921,138 @@ export class LogView {
     });
   }
 
+  /** A filter value chosen in a drop-down (or by a double click on a branch): the log shows it from the top. */
+  private setFilter(change: Partial<LogFilter>, recent?: [RecentKey, string[] | undefined]): void {
+    Object.assign(this.ui.filter, change);
+    if (recent?.[1]?.length) this.remember(recent[0], recent[1]);
+    this.persist();
+    this.syncFilterUi();
+    this.reload(true);
+  }
+
+  /** Keeps a value for the Recent group of its drop-down. */
+  private remember(key: RecentKey, values: string[]): void {
+    const recent = (this.ui.recent ??= {});
+    const same = (v: string[]) => v.join('\0') === values.join('\0');
+    recent[key] = [[...values], ...(recent[key] ?? []).filter((v) => !same(v))].slice(0, MAX_RECENT);
+  }
+
+  /** The Recent group of a drop-down: the values used lately, the one in use checked. */
+  private recentItems(key: RecentKey, current: string[] | undefined, apply: (values: string[]) => void): PopupItem[] {
+    const list = (this.ui.recent?.[key] ?? []).filter((v) => v.length);
+    if (!list.length) return [];
+    const now = (current ?? []).join('\0');
+    return [
+      { kind: 'header', label: 'Recent' },
+      ...list.map((v): PopupItem => ({
+        label: key === 'paths' && v.length > 1 ? `${v[0]} + ${v.length - 1}` : v.join('|'),
+        title: v.join(', '),
+        search: v.join(' '),
+        checked: v.join('\0') === now,
+        run: () => apply(v),
+      })),
+    ];
+  }
+
+  /** A filter's drop-down, JB style: All, Select… (several values, a period, files), Recent and the values to pick. */
+  private openFilter(kind: LogPickKind, button: HTMLElement): void {
+    const f = this.ui.filter;
+    const select = (): PopupItem => ({
+      label: 'Select…', checked: false, run: () => post({ type: 'logPick', kind, filter: this.filterCopy() }),
+      title: kind === 'branch' ? 'Several branches and tags' : kind === 'user' ? 'Several users' : kind === 'date' ? 'A period of time' : 'Files and folders',
+    });
+    if (kind === 'branch') {
+      const refs = this.refs;
+      const chosen = new Set(f.branches ?? []);
+      const set = (branches: string[] | undefined) => this.setFilter({ branches, compare: undefined }, ['branches', branches]);
+      const item = (ref: string, label = ref, hint?: string): PopupItem => ({ label, hint, checked: chosen.has(ref), run: () => set([ref]) });
+      const favorites = new Set(refs?.favorites ?? []);
+      const group = (label: string, list: PopupItem[]): PopupItem[] => (list.length ? [{ kind: 'header', label }, ...list] : []);
+      const byName = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true });
+      const locals = (refs?.local ?? []).map((b) => b.name).sort(byName);
+      const current = refs?.head.branch;
+      togglePopup(button, [
+        { label: 'All', checked: !chosen.size && !f.compare, title: 'All local and remote branches and tags', run: () => set(undefined) },
+        select(),
+        item('HEAD', 'HEAD (Current Branch)', current ?? undefined),
+        ...this.recentItems('branches', f.branches, (v) => set(v)),
+        ...group('Favorites', [...favorites].filter((r) => locals.includes(r) || refs?.remote.some((b) => b.name === r)).sort(byName)
+          .map((r) => ({ ...item(r), icon: 'star-full' }))),
+        ...group('Local', (current ? [current, ...locals.filter((n) => n !== current)] : locals)
+          .map((n) => item(n, n, n === current ? 'current' : undefined))),
+        ...group('Remote', (refs?.remote ?? []).map((b) => b.name).sort(byName).map((n) => item(n))),
+        ...group('Tags', (refs?.tags ?? []).map((t) => t.name).sort((a, b) => byName(b, a)).map((n) => item(n))),
+      ], { id: 'lgPopup', search: 'Branch or tag', empty: 'No branches' });
+    } else if (kind === 'user') {
+      const chosen = new Set(f.users ?? []);
+      const set = (users: string[] | undefined) => this.setFilter({ users }, ['users', users]);
+      const build = (): PopupItem[] => {
+        const u = this.users;
+        const items: PopupItem[] = [
+          { label: 'All', checked: !chosen.size, title: 'Commits of everyone', run: () => set(undefined) },
+          select(),
+        ];
+        if (u?.me) items.push({ label: 'me', hint: u.me, search: `me ${u.me}`, checked: chosen.size === 1 && chosen.has(u.me), run: () => set([u.me!]) });
+        items.push(...this.recentItems('users', f.users, (v) => set(v)));
+        if (!u) items.push({ label: 'Loading…', disabled: true });
+        else if (u.users.length) {
+          items.push({ kind: 'header', label: 'Users' }, ...u.users.map((name): PopupItem => ({ label: name, checked: chosen.has(name), run: () => set([name]) })));
+        }
+        return items;
+      };
+      const popup = togglePopup(button, build(), { id: 'lgPopup', search: 'User', empty: 'No users' });
+      this.usersPopup = popup ? { popup, build } : null;
+      if (popup && !this.users && !this.usersAsked) {
+        this.usersAsked = true;
+        post({ type: 'logUsersRequest' });
+      }
+    } else if (kind === 'date') {
+      const preset = DATE_PRESETS.find(([, since]) => since === f.since && !f.until);
+      const set = (since: string | undefined, label: string | undefined) => this.setFilter({ since, until: undefined, dateLabel: label });
+      // Select…: checked while a period of its own is set.
+      const period = { ...select(), checked: !!(f.since || f.until) && !preset };
+      togglePopup(button, [
+        { label: 'All', checked: !f.since && !f.until, title: 'Commits of any date', run: () => set(undefined, undefined) },
+        period,
+        ...DATE_PRESETS.map(([label, since]): PopupItem => ({ label, checked: preset?.[1] === since, run: () => set(since, label) })),
+      ], { id: 'lgPopup' });
+    } else {
+      const set = (paths: string[] | undefined) => this.setFilter({ paths }, ['paths', paths]);
+      togglePopup(button, [
+        { label: 'All', checked: !f.paths?.length, title: 'Commits changing any file', run: () => set(undefined) },
+        select(),
+        ...this.recentItems('paths', f.paths, (v) => set(v)),
+      ], { id: 'lgPopup' });
+    }
+  }
+
+  /** Graph Options (JB style): the order of the commits, first parents only, no merges. */
+  private openGraphOptions(button: HTMLElement): void {
+    const f = this.ui.filter;
+    const topo = f.order === 'topo';
+    const set = (change: Partial<LogFilter>) => this.setFilter(change);
+    togglePopup(button, [
+      { kind: 'header', label: 'Sort' },
+      { label: 'By Commit Date', checked: !topo, title: 'Sort commits topologically and by commit date', run: () => set({ order: undefined }) },
+      {
+        label: 'Topologically', checked: topo, title: 'In case of merge, show incoming commits first, directly below the merge commit',
+        run: () => set({ order: 'topo' }),
+      },
+      { kind: 'header', label: 'Options' },
+      {
+        label: 'First Parent', checked: !!f.firstParent, title: 'Follow only the first parent commit upon seeing a merge commit',
+        run: () => set({ firstParent: !f.firstParent || undefined }),
+      },
+      { label: 'No Merges', checked: !!f.noMerges, title: 'Hide merge commits', run: () => set({ noMerges: !f.noMerges || undefined }) },
+    ], { id: 'lgPopup' });
+  }
+
   private clearFilter(kind: LogPickKind): void {
     const f = this.ui.filter;
     if (kind === 'branch') {
-      f.branch = undefined;
+      f.branches = undefined;
       f.compare = undefined;
-    } else if (kind === 'user') f.user = undefined;
+    } else if (kind === 'user') f.users = undefined;
     else if (kind === 'date') {
       f.since = undefined;
       f.until = undefined;
@@ -828,18 +1067,30 @@ export class LogView {
     const f = this.ui.filter;
     $('lgRegex').classList.toggle('on', f.regex);
     $('lgCase').classList.toggle('on', f.matchCase);
-    const label = (kind: LogPickKind, name: string, value: string | undefined) => {
+    // JB style: the values on the button joined with "|", cut to a few characters; all of them in the tooltip.
+    const label = (kind: LogPickKind, name: string, shown: string | undefined, full = shown) => {
       const el = $(`lgf-${kind}`);
-      el.classList.toggle('set', !!value);
-      el.title = value ? `${name}: ${value}` : `Filter by ${name}`;
-      el.innerHTML = value
-        ? `${esc(name)}: <span class="value">${esc(value)}</span><span class="clear" data-clear title="Clear">${icon('close')}</span>`
+      el.classList.toggle('set', !!shown);
+      el.title = full ? `${name}: ${full}` : `Filter by ${name}`;
+      el.innerHTML = shown
+        ? `${esc(name)}: <span class="value">${esc(shown)}</span><span class="clear" data-clear title="Clear">${icon('close')}</span>`
         : `${esc(name)}${icon('chevron-down')}`;
     };
-    label('branch', 'Branch', f.branch === 'HEAD' ? 'HEAD' : f.branch);
-    label('user', 'User', f.user);
+    const cut = (v: string | undefined) => (v && v.length > MAX_LABEL ? `${v.slice(0, MAX_LABEL - 1)}…` : v);
+    label('branch', 'Branch', cut(f.branches?.join('|') || undefined), f.branches?.join(', '));
+    label('user', 'User', cut(f.users?.join('|') || undefined), f.users?.join(', '));
     label('date', 'Date', f.dateLabel ?? f.since);
-    label('paths', 'Paths', f.paths?.join(', '));
+    // Paths: the end of the first one (the file's name), "+ N" for the others.
+    const paths = f.paths ?? [];
+    const first = paths[0] && paths[0].length > MAX_LABEL ? `…${paths[0].slice(-(MAX_LABEL - 1))}` : paths[0];
+    label('paths', 'Paths', paths.length > 1 ? `${first} + ${paths.length - 1}` : first, paths.join(', '));
+    // Graph Options other than the default (by commit date, every parent, merges too) show on its button.
+    const options = $('lgGraphOptions');
+    const changed = f.order === 'topo' || !!f.firstParent || !!f.noMerges;
+    options.classList.toggle('on', changed);
+    options.title = changed
+      ? `Graph Options: ${[f.order === 'topo' ? 'topologically' : '', f.firstParent ? 'first parent' : '', f.noMerges ? 'no merges' : ''].filter(Boolean).join(', ')}`
+      : 'Graph Options';
     // JetBrains: "Commits in feature that are not in main", with Swap.
     $('lgCompareBar').hidden = !f.compare;
     if (f.compare) {
@@ -933,7 +1184,7 @@ export class LogView {
     this.branchRows = rows;
     const html = rows.map(({ node: n, depth, expanded }) => {
       const sel = n.key === this.selectedBranch ? ' selected' : '';
-      const filtered = n.ref && n.ref === (this.ui.filter.branch ?? '') ? ' filtered' : '';
+      const filtered = n.ref && this.ui.filter.branches?.includes(n.ref) ? ' filtered' : '';
       const twisty = n.children.length
         ? `<span class="twisty codicon codicon-chevron-${expanded ? 'down' : 'right'}" data-action="twisty"></span>`
         : '<span class="twisty"></span>';
@@ -1060,19 +1311,24 @@ export class LogView {
     $('lgBranchTree').querySelector('.branch-row.selected')?.scrollIntoView({ block: 'nearest' });
     const node = this.branchRows.find((r) => r.node.key === key)?.node;
     const refs = this.refs;
+    clearTimeout(this.branchTimer);
     if (!node?.ref || !refs) return;
     const hash = node.ref === 'HEAD' ? refs.head.hash
       : (node.kind === 'tag' ? refs.tags : [...refs.local, ...refs.remote]).find((b) => b.name === node.ref)?.hash;
-    if (hash) this.reveal(hash);
+    if (!hash) return;
+    if (this.reveal(hash)) {
+      this.target = null;
+      return;
+    }
+    // Further down than loaded: load up to it, unless the arrows are only passing over this branch.
+    const ref = node.ref;
+    this.branchTimer = window.setTimeout(() => this.revealOrLoad(hash, ref), 250);
   }
 
   /** Double-click or Enter on a branch: show only its history (the Branch filter). */
   private filterByBranch(ref: string): void {
-    this.ui.filter.branch = ref;
-    this.ui.filter.compare = undefined;
-    this.persist();
-    this.syncFilterUi();
-    this.reload(true);
+    clearTimeout(this.branchTimer);
+    this.setFilter({ branches: [ref], compare: undefined }, ['branches', [ref]]);
   }
 
   // ---------------------------------------------------------------- layout

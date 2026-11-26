@@ -297,8 +297,9 @@ window.acquireVsCodeApi = () => ({
     if (m.type === 'pushSelect') setTimeout(() => window.postMessage({ type: 'pushFiles', key: m.key, files: m.key === 'all' ? PUSH.all : PUSH.byCommit[m.key] ?? [],
       iconCss: PUSH.iconCss, folderIcon: STATE.folderIcon, folderOpenIcon: STATE.folderOpenIcon }, '*'), 10);
     if (m.type === 'pushDiff') window.postMessage({ ...DIFF, requestId: m.requestId, path: m.path, origLabel: 'r1000000  ' + m.path, modLabel: 'p3000000  ' + m.path }, '*');
-    if (m.type === 'logLoad') {
-      const all = m.filter.branch === 'feature/log' ? LOG.commits.filter((c) => LOG.featureLog.includes(c.hash)) : LOG.commits;
+    // window.__holdLog: the test answers the pages itself (a long log, loading up to a commit).
+    if (m.type === 'logLoad' && !window.__holdLog) {
+      const all = m.filter.branches?.includes('feature/log') ? LOG.commits.filter((c) => LOG.featureLog.includes(c.hash)) : LOG.commits;
       const commits = all.slice(m.skip, m.skip + m.count);
       window.postMessage({ type: 'logCommits', requestId: m.requestId, skip: m.skip, commits, hasMore: m.skip + m.count < all.length }, '*');
     }
@@ -358,6 +359,10 @@ ${o.script ? `window.addEventListener('load', () => setTimeout(() => { ${o.scrip
   });
   const logUi = { tab: 'log', log: { branchesVisible: true, branchesWidth: 230, detailsWidth: 380, filesShare: 0.5, filesGroupByDir: true, branchesCollapsed: [], filter: { text: '', regex: false, matchCase: false } } };
   page('log', { ui: { ...base, ...logUi } });
+  // The drop-downs: Branch ∨ of the Log, Graph Options, ⚙ of the diff.
+  page('log-branch', { ui: { ...base, ...logUi }, script: `document.getElementById('lgf-branch').click();` });
+  page('log-graph', { ui: { ...base, ...logUi }, script: `document.getElementById('lgGraphOptions').click();` });
+  page('unified-gear', { ui: { ...base, mode: 'unified' }, script: `document.querySelector('#diffPane [data-act="settings"]').click();` });
   page('stash', { ui: { ...base, tab: 'stash', stash: { leftWidth: 520, mode: 'unified', collapse: true, expanded: ['s0'.padEnd(40, '0')] } } });
   page('log-compare', { ui: { ...base, ...logUi }, script: `window.postMessage({ type: 'logCompare', base: 'master', head: 'feature/log' }, '*');` });
   page('log-selected', { ui: { ...base, ...logUi }, script: `document.querySelector('.commit-row[data-i="3"]').dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));` });

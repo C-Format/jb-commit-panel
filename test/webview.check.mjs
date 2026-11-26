@@ -756,11 +756,21 @@ try {
     document.getElementById('lgRegex').click();
     await wait(50);
     const regex = sent('logLoad').at(-1);
+    const usersAsked = sent('logUsersRequest').length;
     document.getElementById('lgf-user').click();
     await wait(30);
-    const pick = sent('logPick').at(-1);
-    reply({ type: 'logPicked', kind: 'user', filter: { user: 'Other Dev' } });
+    const loading = document.getElementById('lgPopup')?.textContent.includes('Loading…');
+    reply({ type: 'logUsers', users: ['Dev One', 'Other Dev'], me: 'Dev One' });
+    await wait(30);
+    const items = () => [...document.querySelectorAll('#lgPopup .item')].map((e) => e.textContent);
+    const popupRows = items();
+    const search = document.querySelector('#lgPopup input');
+    search.value = 'other';
+    search.dispatchEvent(new Event('input'));
+    const matching = items();
+    key(search, { key: 'Enter' });
     await wait(80);
+    const pick = { asked: sent('logUsersRequest').length - usersAsked, loading, popupRows, matching, closed: !document.getElementById('lgPopup') };
     const userBtn = document.getElementById('lgf-user').textContent;
     const user = sent('logLoad').at(-1);
     document.querySelector('#lgf-user [data-clear]').click();
@@ -775,9 +785,12 @@ try {
   check('log: typing in "Text or hash" reloads with the text', r.text.filter.text === 'камер' && r.text.skip === 0, r.text);
   check('log: a text filter draws dots only (parents aren’t in the list)', r.dotsOnly, r.dotsOnly);
   check('log: .* reloads as a regex', r.regex.filter.regex === true, r.regex.filter);
-  check('log: User button asks for the user picker', r.pick?.kind === 'user', r.pick);
-  check('log: picked user shows on the button and filters', r.userBtn === 'User: Other Dev' && r.user.filter.user === 'Other Dev', r);
-  check('log: × clears the filter', r.cleared.filter.user === undefined, r.cleared.filter);
+  check('log: User ∨ opens a drop-down, asks for the users and shows them when they come', r.pick.asked === 1 && r.pick.loading
+    && JSON.stringify(r.pick.popupRows) === JSON.stringify(['All', 'Select…', 'meDev One', 'Dev One', 'Other Dev']), r.pick);
+  check('log: typing in the drop-down keeps the matching users, Enter picks the first one', JSON.stringify(r.pick.matching) === '["Other Dev"]'
+    && r.pick.closed, r.pick);
+  check('log: the picked user shows on the button and filters', r.userBtn === 'User: Other Dev' && JSON.stringify(r.user.filter.users) === '["Other Dev"]', r);
+  check('log: × clears the filter', r.cleared.filter.users === undefined, r.cleared.filter);
   check('log: lines come back without filters', r.linesBack > 20, r.linesBack);
 
   r = await evaluate(`(async () => {
@@ -787,7 +800,7 @@ try {
     const revealed = sent('logSelect').at(-1).hash;
     branchRow('master').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
     await wait(80);
-    const filtered = sent('logLoad').at(-1).filter.branch;
+    const filtered = sent('logLoad').at(-1).filter.branches;
     const branchBtn = document.getElementById('lgf-branch').textContent;
     const search = document.getElementById('lgBranchSearch');
     search.value = 'log';
@@ -802,7 +815,7 @@ try {
     return { revealed, filtered, branchBtn, found, refs: sent('logRefsRequest').length - refsBefore, loads: sent('logLoad').length - loadsBefore };
   })()`);
   check('log: clicking a branch goes to its commit', r.revealed?.startsWith('b1'), r.revealed);
-  check('log: double-clicking a branch filters by it', r.filtered === 'master' && r.branchBtn === 'Branch: master', r);
+  check('log: double-clicking a branch filters by it', JSON.stringify(r.filtered) === '["master"]' && r.branchBtn === 'Branch: master', r);
   check('log: branch search keeps matching branches and their folders', JSON.stringify(r.found) === JSON.stringify(['Local', 'feature', 'log', 'Remote', 'origin', 'feature', 'log']), r.found);
   check('log: logChanged reloads refs and commits', r.refs === 1 && r.loads === 1, r);
 
@@ -927,7 +940,7 @@ try {
     const swapped = { text: document.getElementById('lgCompareText').textContent, compare: loads().at(-1).filter.compare };
     document.getElementById('lgCompareClose').click();
     await wait(30);
-    const closed = { hidden: bar.hidden, compare: loads().at(-1).filter.compare ?? null, branch: loads().at(-1).filter.branch ?? null };
+    const closed = { hidden: bar.hidden, compare: loads().at(-1).filter.compare ?? null, branch: loads().at(-1).filter.branches ?? null };
     // The toolbar button compares the branch selected in the Branches pane.
     const row = [...document.querySelectorAll('#lgBranchTree .branch-row')].find((e) => e.textContent.trim() === 'log' && JSON.parse(e.dataset.vscodeContext).branchKind === 'local');
     row.click();
@@ -937,12 +950,12 @@ try {
     // A branch picked in the Branch filter ends the comparison; "All branches" comes without the field.
     reply({ type: 'logCompare', base: 'master', head: 'feature/log' });
     await wait(30);
-    reply({ type: 'logPicked', kind: 'branch', filter: { branch: 'master' } });
+    reply({ type: 'logPicked', kind: 'branch', filter: { branches: ['master'] } });
     await wait(30);
     const picked = { hidden: bar.hidden, filter: loads().at(-1).filter };
     reply({ type: 'logPicked', kind: 'branch', filter: {} });
     await wait(30);
-    const all = loads().at(-1).filter.branch ?? null;
+    const all = loads().at(-1).filter.branches ?? null;
     return { loads: loads().length - before, shown, swapped, closed, action, picked, all };
   })()`);
   check('log: Compare with Current Branch shows what the list is and loads that range', !r.shown.hidden && r.shown.text === 'Commits in feature/log that are not in master'
@@ -950,7 +963,7 @@ try {
   check('log: Swap compares the other way', r.swapped.text === 'Commits in master that are not in feature/log' && r.swapped.compare.base === 'feature/log', r.swapped);
   check('log: closing the comparison shows everything again', r.closed.hidden && r.closed.compare === null && r.closed.branch === null, r.closed);
   check('log: the compare button takes the selected branch', r.action?.action === 'compare' && r.action.ref === 'feature/log' && r.action.branchKind === 'local', r.action);
-  check('log: a Branch filter ends the comparison', r.picked.hidden && r.picked.filter.branch === 'master' && !r.picked.filter.compare, r.picked);
+  check('log: a Branch filter ends the comparison', r.picked.hidden && JSON.stringify(r.picked.filter.branches) === '["master"]' && !r.picked.filter.compare, r.picked);
   check('log: "All branches" clears the Branch filter (the field arrives dropped)', r.all === null, r.all);
 
   r = await evaluate(`(async () => {
@@ -1710,6 +1723,289 @@ try {
   check('conflicts dialog: Enter is Merge… of the focused file', r.merged?.path === 'backend/api/cameras.py', r.merged);
   check('conflicts dialog: ⌘A and Accept Yours take every file', r.all?.side === 'yours' && r.all.paths.length === 2, r.all);
   check('conflicts dialog: the extension can ask to select files; Esc closes it', r.asked.join() === 'README.md' && r.cancel === 1, r);
+
+  // ------------------------------------------------------------ ⚙ of the diff (JB style ignore and highlighting)
+  await open('unified', 1600, 560);
+  await evaluate(helpers);
+  r = await evaluate(`(async () => {
+    await wait(300);
+    const pane = document.getElementById('diffPane');
+    const count = () => pane.querySelector('.diff-count').textContent;
+    const gear = pane.querySelector('[data-act="settings"]');
+    const popup = () => document.getElementById('diffSettings');
+    const choose = async (label) => {
+      gear.click();
+      await wait(20);
+      [...popup().querySelectorAll('.item')].find((e) => e.textContent === label).click();
+      await wait(120);
+    };
+    gear.click();
+    await wait(20);
+    const menu = {
+      headers: [...popup().querySelectorAll('.popup-header')].map((e) => e.textContent),
+      items: [...popup().querySelectorAll('.item')].map((e) => e.textContent),
+      checked: [...popup().querySelectorAll('.item[aria-checked="true"]')].map((e) => e.textContent),
+    };
+    // The keyboard: ↓ moves, Esc closes and gives the focus back to ⚙.
+    const active0 = popup().querySelector('.item.active')?.textContent;
+    key(popup(), { key: 'ArrowDown' });
+    const active1 = popup().querySelector('.item.active')?.textContent;
+    key(popup(), { key: 'Escape' });
+    await wait(20);
+    const esc = { closed: !popup(), focus: document.activeElement === gear, active0, active1 };
+    // Indent a line far from the other changes (all lines shown): one more difference, none with whitespace trimmed.
+    pane.querySelector('[data-act="collapse"]').click();
+    await wait(100);
+    const line = [...pane.querySelectorAll('.cm-line')].find((l) => l.textContent.startsWith('  - серверы'));
+    const text = document.createTreeWalker(line, NodeFilter.SHOW_TEXT).nextNode();
+    pane.querySelector('.cm-content').focus();
+    const range = document.createRange();
+    range.setStart(text, 0);
+    range.collapse(true);
+    getSelection().removeAllRanges();
+    getSelection().addRange(range);
+    document.execCommand('insertText', false, '  ');
+    await wait(200);
+    const indented = count();
+    await choose('Trim Whitespaces');
+    const trimmed = { count: count(), closed: !popup(), indentKept: pane.querySelector('.cm-content').textContent.includes('    - серверы') };
+    // Marked words: in Highlight Lines the changed lines show without them, the differences stay the same.
+    const marks = () => [...pane.querySelectorAll('.cm-changedText, .cm-deletedText')].filter((e) => getComputedStyle(e).backgroundColor !== 'rgba(0, 0, 0, 0)').length;
+    const words = marks();
+    await choose('Highlight Lines');
+    const lines = marks();
+    const linesCount = count();
+    await choose('Show Whitespaces');
+    const spaces = pane.querySelectorAll('.cm-highlightSpace').length;
+    await choose('Show Line Numbers');
+    const numbers = pane.querySelectorAll('.cm-lineNumbers').length;
+    await choose('Use Soft Wraps');
+    const wraps = !!pane.querySelector('.cm-content.cm-lineWrapping');
+    gear.click();
+    await wait(20);
+    const checkedNow = [...popup().querySelectorAll('.item[aria-checked="true"]')].map((e) => e.textContent);
+    key(popup(), { key: 'Escape' });
+    return { menu, esc, indented, trimmed, words, lines, linesCount, spaces, numbers, wraps, checkedNow };
+  })()`);
+  check('diff ⚙: Ignore and Highlighting choices and the view toggles, the current ones checked', r.menu.headers.join() === 'Ignore,Highlighting'
+    && r.menu.items.join('|') === 'Do Not Ignore|Trim Whitespaces|Ignore Whitespaces|Ignore Whitespaces and Empty Lines|Highlight Words|Highlight Lines|Show Whitespaces|Show Line Numbers|Use Soft Wraps'
+    && r.menu.checked.join() === 'Do Not Ignore,Highlight Words,Show Line Numbers', r.menu);
+  check('diff ⚙: ↓ moves in the popup, Esc closes it and gives the focus back', r.esc.closed && r.esc.focus && r.esc.active0 === 'Do Not Ignore'
+    && r.esc.active1 === 'Trim Whitespaces', r.esc);
+  check('diff ⚙: Trim Whitespaces leaves an indented line out of the differences (the text stays)', r.indented === '5 differences'
+    && r.trimmed.count === '4 differences' && r.trimmed.closed && r.trimmed.indentKept, r);
+  check('diff ⚙: Highlight Lines marks the changed lines as a whole (the same differences)', r.words > 0 && r.lines === 0 && r.linesCount === '4 differences', r);
+  check('diff ⚙: Show Whitespaces, line numbers off, soft wraps', r.spaces > 0 && r.numbers === 0 && r.wraps, r);
+  check('diff ⚙: the choices are kept', r.checkedNow.join() === 'Trim Whitespaces,Highlight Lines,Show Whitespaces,Use Soft Wraps', r.checkedNow);
+
+  // The commit dialog: Esc in the popup doesn't cancel the dialog; with whitespace ignored the changes lose
+  // their checkboxes (they belong to the full diff's blocks) and a note says why; the settings are saved.
+  await open('dialog');
+  await evaluate(helpers);
+  r = await evaluate(`(async () => {
+    await wait(400);
+    const pane = document.getElementById('cdiff');
+    const gear = pane.querySelector('[data-act="settings"]');
+    const boxes = () => pane.querySelectorAll('.jb-include').length;
+    const note = () => { const n = pane.querySelector('.diff-note'); return n.hidden ? '' : n.textContent; };
+    const before = { boxes: boxes(), note: note() };
+    gear.click();
+    await wait(20);
+    key(document.getElementById('diffSettings'), { key: 'Escape' });
+    await wait(20);
+    const cancelled = sent('cancel').length;
+    gear.click();
+    await wait(20);
+    [...document.querySelectorAll('#diffSettings .item')].find((e) => e.textContent === 'Ignore Whitespaces').click();
+    await wait(450);
+    const ignoring = { boxes: boxes(), note: note(), prefs: sent('prefs').at(-1)?.prefs.settings };
+    gear.click();
+    await wait(20);
+    [...document.querySelectorAll('#diffSettings .item')].find((e) => e.textContent === 'Do Not Ignore').click();
+    await wait(150);
+    return { before, cancelled, ignoring, after: { boxes: boxes(), note: note() } };
+  })()`);
+  check('commit dialog ⚙: Esc closes the popup, not the dialog', r.cancelled === 0, r.cancelled);
+  check('commit dialog ⚙: whitespace ignored, no checkboxes at the changes and a note why; saved with the dialog prefs',
+    r.before.boxes > 0 && !r.before.note && r.ignoring.boxes === 0 && r.ignoring.note.startsWith('Whitespaces are ignored')
+    && r.ignoring.prefs?.ignore === 'whitespace', r);
+  check('commit dialog ⚙: Do Not Ignore brings the checkboxes back', r.after.boxes === r.before.boxes && !r.after.note, r.after);
+
+  // ------------------------------------------------------------ Log: filter drop-downs, Graph Options, loading up to a commit
+  await open('log', 1600, 520);
+  await evaluate(helpers);
+  r = await evaluate(`(async () => {
+    await wait(400);
+    const loads = () => sent('logLoad');
+    const popup = () => document.getElementById('lgPopup');
+    const items = () => [...popup().querySelectorAll('.item')].map((e) => e.textContent);
+    const btn = (kind) => document.getElementById('lgf-' + kind);
+    btn('branch').click();
+    await wait(20);
+    const branch = { headers: [...popup().querySelectorAll('.popup-header')].map((e) => e.textContent), first: items().slice(0, 3),
+      checked: [...popup().querySelectorAll('.item[aria-checked="true"]')].map((e) => e.textContent) };
+    const search = popup().querySelector('input');
+    search.value = 'origin/feature';
+    search.dispatchEvent(new Event('input'));
+    const matching = items();
+    key(search, { key: 'Enter' });
+    await wait(60);
+    const picked = { filter: loads().at(-1).filter.branches, button: btn('branch').textContent };
+    btn('branch').click();
+    await wait(20);
+    const recent = { headers: [...popup().querySelectorAll('.popup-header')].map((e) => e.textContent),
+      checked: [...popup().querySelectorAll('.item[aria-checked="true"]')].map((e) => e.textContent) };
+    [...popup().querySelectorAll('.item')].find((e) => e.textContent === 'Select…').click();
+    await wait(20);
+    const select = sent('logPick').at(-1);
+    btn('branch').click();
+    await wait(20);
+    [...popup().querySelectorAll('.item')].find((e) => e.textContent === 'All').click();
+    await wait(60);
+    const all = loads().at(-1).filter.branches ?? null;
+    // Date: a preset, Select… asks the extension.
+    btn('date').click();
+    await wait(20);
+    const dates = items();
+    [...popup().querySelectorAll('.item')].find((e) => e.textContent === 'Last 7 days').click();
+    await wait(60);
+    const date = { since: loads().at(-1).filter.since, button: btn('date').textContent };
+    btn('date').click();
+    await wait(20);
+    [...popup().querySelectorAll('.item')].find((e) => e.textContent === 'All').click();
+    await wait(60);
+    // Paths: Select… asks the extension, what it picked goes to Recent.
+    btn('paths').click();
+    await wait(20);
+    [...popup().querySelectorAll('.item')].find((e) => e.textContent === 'Select…').click();
+    await wait(20);
+    const pathsPick = sent('logPick').at(-1);
+    reply({ type: 'logPicked', kind: 'paths', filter: { paths: ['packaging/apply_plan.py', 'backend'] } });
+    await wait(60);
+    const paths = { filter: loads().at(-1).filter.paths, button: btn('paths').textContent };
+    btn('paths').click();
+    await wait(20);
+    const pathsRecent = [...popup().querySelectorAll('.item[aria-checked="true"]')].map((e) => e.textContent);
+    [...popup().querySelectorAll('.item')].find((e) => e.textContent === 'All').click();
+    await wait(60);
+    return { branch, matching, picked, recent, select, all, dates, date, pathsPick, paths, pathsRecent, pathsCleared: loads().at(-1).filter.paths ?? null };
+  })()`);
+  check('log Branch ∨: All, Select…, HEAD, then Favorites / Local / Remote / Tags, All checked', r.branch.first.join('|') === 'All|Select…|HEAD (Current Branch)master'
+    && r.branch.headers.join() === 'Favorites,Local,Remote,Tags' && r.branch.checked.join() === 'All', r.branch);
+  check('log Branch ∨: typing keeps the matching branches, Enter filters by the first', JSON.stringify(r.matching) === '["origin/feature/log"]'
+    && JSON.stringify(r.picked.filter) === '["origin/feature/log"]' && r.picked.button === 'Branch: origin/feature/log', r);
+  check('log Branch ∨: the branch is in Recent and checked', r.recent.headers[0] === 'Recent' && r.recent.checked.join() === 'origin/feature/log,origin/feature/log', r.recent);
+  check('log Branch ∨: Select… asks the extension for several branches; All clears', r.select?.kind === 'branch' && r.all === null, r);
+  check('log Date ∨: presets, Select…; a preset filters and shows on the button', r.dates.join('|') === 'All|Select…|Last 24 hours|Last 7 days|Last 30 days|Last year'
+    && r.date.since === '7 days ago' && r.date.button === 'Date: Last 7 days', r);
+  check('log Paths ∨: Select… asks the extension; the paths show as "first + N" and go to Recent', r.pathsPick?.kind === 'paths'
+    && JSON.stringify(r.paths.filter) === '["packaging/apply_plan.py","backend"]' && r.paths.button === 'Paths: …aging/apply_plan.py + 1'
+    && r.pathsRecent.length === 1 && r.pathsCleared === null, r);
+
+  r = await evaluate(`(async () => {
+    const loads = () => sent('logLoad');
+    const popup = () => document.getElementById('lgPopup');
+    const choose = async (label) => {
+      document.getElementById('lgGraphOptions').click();
+      await wait(20);
+      [...popup().querySelectorAll('.item')].find((e) => e.textContent === label).click();
+      await wait(80);
+    };
+    document.getElementById('lgGraphOptions').click();
+    await wait(20);
+    const menu = { headers: [...popup().querySelectorAll('.popup-header')].map((e) => e.textContent),
+      checked: [...popup().querySelectorAll('.item[aria-checked="true"]')].map((e) => e.textContent) };
+    key(popup(), { key: 'Escape' });
+    await choose('Topologically');
+    const topo = { order: loads().at(-1).filter.order, on: document.getElementById('lgGraphOptions').classList.contains('on') };
+    await choose('No Merges');
+    const noMerges = { flag: loads().at(-1).filter.noMerges, dots: document.querySelectorAll('.commit-row .gl').length === 0 };
+    await choose('No Merges');
+    await choose('First Parent');
+    const firstParent = loads().at(-1).filter.firstParent;
+    await choose('First Parent');
+    await choose('By Commit Date');
+    const back = { order: loads().at(-1).filter.order ?? null, on: document.getElementById('lgGraphOptions').classList.contains('on') };
+    return { menu, topo, noMerges, firstParent, back };
+  })()`);
+  check('log Graph Options: Sort (By Commit Date checked) and Options', r.menu.headers.join() === 'Sort,Options' && r.menu.checked.join() === 'By Commit Date', r.menu);
+  check('log Graph Options: Topologically reloads in that order and marks the button', r.topo.order === 'topo' && r.topo.on, r.topo);
+  check('log Graph Options: No Merges (dots only), First Parent', r.noMerges.flag === true && r.noMerges.dots && r.firstParent === true, r);
+  check('log Graph Options: back to by commit date', r.back.order === null && !r.back.on, r.back);
+
+  // Loading up to a commit further down than loaded (a long log): where it is, then the pages up to it.
+  r = await evaluate(`(async () => {
+    window.__holdLog = true;
+    const fake = (i) => ({ hash: 'f' + String(i).padStart(39, '0'), parents: ['f' + String(i + 1).padStart(39, '0')], author: 'Dev', email: 'd@x',
+      time: 1700000000 - i * 60, refs: [], subject: 'commit ' + i });
+    document.getElementById('lgRefresh').click();
+    await wait(30);
+    const first = sent('logLoad').at(-1);
+    reply({ type: 'logCommits', requestId: first.requestId, skip: 0, commits: Array.from({ length: 300 }, (_, i) => fake(i)), hasMore: true });
+    await wait(80);
+    const target = fake(450).hash;
+    const loadsBefore = sent('logLoad').length;
+    reply({ type: 'logNavigate', hash: target, to: 'self', label: 'feature/far' });
+    await wait(30);
+    const locate = sent('logLocate').at(-1);
+    reply({ type: 'logLocated', requestId: locate.requestId, hash: target, index: 450 });
+    await wait(30);
+    const more = sent('logLoad').at(-1);
+    reply({ type: 'logCommits', requestId: more.requestId, skip: 300, commits: Array.from({ length: more.count }, (_, i) => fake(300 + i)), hasMore: false });
+    await wait(150);
+    const selected = sent('logSelect').at(-1)?.hash;
+    const scrolled = document.getElementById('lgList').scrollTop;
+    // Not in the log as filtered: nothing loads, nothing is selected (the extension says why).
+    reply({ type: 'logNavigate', hash: 'e'.repeat(40), to: 'self', label: 'gone' });
+    await wait(30);
+    const missing = sent('logLocate').at(-1);
+    const loadsMissing = sent('logLoad').length;
+    reply({ type: 'logLocated', requestId: missing.requestId, hash: missing.hash, index: -1 });
+    await wait(30);
+    // ⌘F and the toolbar's magnifier: Go To Hash/Branch/Tag.
+    const list = document.getElementById('lgList');
+    list.focus();
+    key(list, { key: 'f', code: 'KeyF', metaKey: true });
+    document.getElementById('lgGoTo').click();
+    window.__holdLog = false;
+    return { locate: { hash: locate.hash, label: locate.label }, more: { skip: more.skip, count: more.count, extra: sent('logLoad').length - loadsBefore },
+      selected, target, scrolled, missing: missing.hash, noLoad: sent('logLoad').length === loadsMissing, goTo: sent('logGoTo').length };
+  })()`);
+  check('log: a commit further down than loaded asks where it is, then loads up to it and selects it', r.locate.label === 'feature/far'
+    && r.more.skip === 300 && r.more.count === 251 && r.more.extra === 1 && r.selected === r.target && r.scrolled > 300 * 24, r);
+  check('log: a commit the filters leave out loads nothing', r.missing === 'e'.repeat(40) && r.noLoad, r);
+  check('log: ⌘F and the magnifier ask for Go To Hash/Branch/Tag', r.goTo === 2, r.goTo);
+
+  r = await evaluate(`(async () => {
+    const loads = () => sent('logLoad');
+    reply({ type: 'logPicked', kind: 'user', filter: { users: ['Nobody'] } });
+    await wait(80);
+    const target = LOG.commits[5].hash;
+    reply({ type: 'logResetFilters', hash: target, label: 'master' });
+    await wait(200);
+    return { filter: loads().at(-1).filter, selected: sent('logSelect').at(-1)?.hash, target };
+  })()`);
+  check('log: Reset Filters (the commit didn’t match them) clears them and shows the commit', !r.filter.users && !r.filter.branches && r.filter.text === ''
+    && r.selected === r.target, r);
+
+  // A date of the small form (Select Period).
+  await open('form', 560, 270);
+  await evaluate(helpers);
+  r = await evaluate(`(async () => {
+    await wait(300);
+    reply({ type: 'formInit', hint: 'Commits made in this period', fields: [
+      { kind: 'date', id: 'since', label: 'From:', value: '2026-11-01' }, { kind: 'date', id: 'until', label: 'To:', value: '' }], ok: 'OK' });
+    await wait(50);
+    const inputs = [...document.querySelectorAll('#fFields input')].map((i) => i.type + '=' + i.value);
+    const until = document.querySelector('#fFields input[data-id="until"]');
+    until.value = '2026-11-15';
+    until.dispatchEvent(new Event('input'));
+    key(until, { key: 'Enter' });
+    await wait(30);
+    return { inputs, ok: sent('formOk').at(-1)?.values };
+  })()`);
+  check('form: date fields with the browser picker, their values on OK', r.inputs.join() === 'date=2026-11-01,date='
+    && r.ok?.since === '2026-11-01' && r.ok?.until === '2026-11-15', r);
 } catch (e) {
   console.error(e);
   failures++;

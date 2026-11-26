@@ -6,7 +6,7 @@ import { commitsOf, type BranchTarget, type CommitTarget } from './logActions';
 import { type LogFileContext, REVISION_SCHEME } from './logFiles';
 import { HEAD_SCHEME, LocalChangesView, type RowContext } from './panel';
 import { PushDialog } from './push';
-import type { FormValues, PushTags, RebaseStep, StashAction } from './shared/protocol';
+import type { FormValues, FromWebview, PushTags, RebaseStep, StashAction } from './shared/protocol';
 
 /** A stash or a file of a stash in the Stash tab (from `data-vscode-context`). */
 interface StashContext {
@@ -78,6 +78,8 @@ export function activate(ctx: vscode.ExtensionContext): void {
     cmd('jbCommitPanel.conflictsDialog.accept', (paths: string[], side: 'yours' | 'theirs') => view.conflicts.acceptOpen(paths, side)),
     cmd('jbCommitPanel.conflictsDialog.merge', (file: string) => view.conflicts.mergeOpen(file)),
     cmd('jbCommitPanel.formDialog.ok', (values: FormValues) => view.formDialog.answer(values)),
+    // For the smoke test: a message to the Log as from its webview; returns what it posted back.
+    cmd('jbCommitPanel.log.message', (m: FromWebview) => view.logMessage(m)),
 
     // A rebase, merge, cherry-pick or revert that stopped: the bar above Local Changes and the palette.
     cmd('jbCommitPanel.continueOperation', () => view.actions.continueOperation()),

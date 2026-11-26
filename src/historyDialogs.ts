@@ -4,7 +4,8 @@
 import * as vscode from 'vscode';
 import type { HistoryRange } from './git';
 import { ModalSize, ModalWindow, type Size } from './modal';
-import type { FormQuestion, FormValues, FromWebview, RebaseCommit, RebaseStep, ToWebview, ViewKind } from './shared/protocol';
+import type { FormField, FormQuestion, FormValues, FromWebview, RebaseCommit, RebaseStep, ToWebview, ViewKind } from './shared/protocol';
+import { errorText } from './util';
 
 export interface DialogHost {
   readonly globalState: vscode.Memento;
@@ -23,14 +24,19 @@ interface AskOptions<Q, A> {
   init(question: Q): ToWebview;
   /** The answer in a message from the webview (undefined: the message isn't one). */
   answer(m: FromWebview): A | undefined;
+  /** The question again with the answer given and why it wasn't taken (a check said no). */
+  retry?(question: Q, answer: A, error: string): Q;
 }
+
+/** Looks at an answer before the window closes: an error keeps the window open with it (undefined: taken). */
+export type AnswerCheck<A> = (answer: A) => Promise<string | undefined> | string | undefined;
 
 /** A modal window that answers one question at a time; a new question replaces the open one. */
 class AskWindow<Q, A> implements vscode.Disposable {
   readonly window: ModalWindow;
-  private pending?: { question: Q; resolve: (answer: A | undefined) => void };
+  private pending?: { question: Q; resolve: (answer: A | undefined) => void; check?: AnswerCheck<A>; checking?: boolean };
 
-  constructor(host: DialogHost, o: AskOptions<Q, A>) {
+  constructor(host: DialogHost, private readonly o: AskOptions<Q, A>) {
     this.window = new ModalWindow({
       viewType: o.viewType,
       uri: o.uri,
@@ -42,26 +48,49 @@ class AskWindow<Q, A> implements vscode.Disposable {
       onReady: () => {
         if (this.pending) this.window.post(o.init(this.pending.question));
       },
-      onMessage: (m) => {
+      onMessage: async (m) => {
         const answer = o.answer(m);
-        if (answer !== undefined) this.answer(answer);
+        if (answer !== undefined) await this.answer(answer);
       },
       onClose: () => this.settle(undefined),
     });
   }
 
-  /** Resolves with the answer, or undefined when the window is cancelled or closed. */
-  ask(title: string, question: Q): Promise<A | undefined> {
+  /**
+   * Resolves with the answer, or undefined when the window is cancelled or closed. `check` looks at an
+   * answer first: what it says no to stays in the window with the reason, as a JB style dialog validates
+   * (closing and opening the modal window again right away could lose it: VS Code was still closing it).
+   */
+  ask(title: string, question: Q, check?: AnswerCheck<A>): Promise<A | undefined> {
     this.settle(undefined);
     return new Promise((resolve) => {
-      this.pending = { question, resolve };
+      this.pending = { question, resolve, check };
       void this.window.open(title);
     });
   }
 
-  /** OK with this answer: the dialog's own button, or the smoke test. */
-  answer(answer: A): boolean {
-    if (!this.pending) return false;
+  /** OK with this answer: the dialog's own button, or the smoke test. False: no question, or not taken. */
+  async answer(answer: A): Promise<boolean> {
+    const pending = this.pending;
+    if (!pending) return false;
+    if (pending.check) {
+      if (pending.checking) return false; // OK pressed again while the first one is being checked
+      pending.checking = true;
+      let error: string | undefined;
+      try {
+        error = await pending.check(answer);
+      } catch (e) {
+        error = errorText(e);
+      } finally {
+        pending.checking = false;
+      }
+      if (this.pending !== pending) return false; // closed or replaced meanwhile
+      if (error) {
+        if (this.o.retry) pending.question = this.o.retry(pending.question, answer, error);
+        this.window.post(this.o.init(pending.question));
+        return false;
+      }
+    }
     this.settle(answer);
     this.window.close();
     return true;
@@ -135,6 +164,7 @@ export class FormDialog extends AskWindow<FormQuestion, FormValues> {
       size: (q) => FormDialog.sizeOf(q),
       init: (q) => ({ type: 'formInit', ...q }),
       answer: (m) => (m.type === 'formOk' ? m.values : undefined),
+      retry: (q, values, error) => ({ ...q, error, fields: q.fields.map((f) => withValue(f, values[f.id])) }),
     });
   }
 
@@ -155,4 +185,11 @@ export class FormDialog extends AskWindow<FormQuestion, FormValues> {
     height += 50 + 24 + 35;
     return { width: Math.round(Math.min(760, Math.max(520, chars * 7.4 + 70))), height: Math.max(200, height) };
   }
+}
+
+/** A field with the value it was given (the form comes back with what was typed and the reason). */
+function withValue(f: FormField, v: string | boolean | undefined): FormField {
+  if (v === undefined) return f;
+  if (f.kind === 'check') return { ...f, checked: v === true };
+  return { ...f, value: String(v) };
 }

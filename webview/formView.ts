@@ -33,6 +33,9 @@ export function startFormDialog(): void {
         return `<label class="form-label" for="f-${attr(f.id)}">${esc(f.label)}</label>`
           + `<input class="form-input" id="f-${attr(f.id)}" data-id="${attr(f.id)}" type="text" spellcheck="false" autocomplete="off"`
           + ` value="${attr(f.value ?? '')}" placeholder="${attr(f.placeholder ?? '')}">`;
+      case 'date':
+        return `<label class="form-label" for="f-${attr(f.id)}">${esc(f.label)}</label>`
+          + `<input class="form-input form-date" id="f-${attr(f.id)}" data-id="${attr(f.id)}" type="date" value="${attr(f.value ?? '')}">`;
       case 'select':
         return `<label class="form-label" for="f-${attr(f.id)}">${esc(f.label)}</label>`
           + `<select class="form-input" id="f-${attr(f.id)}" data-id="${attr(f.id)}">`
@@ -67,7 +70,7 @@ export function startFormDialog(): void {
     sync();
     const first = document.querySelector<HTMLElement>('#fFields input, #fFields select, #fFields .form-radio[aria-checked="true"], #fFields .opt');
     first?.focus();
-    if (first instanceof HTMLInputElement) first.select();
+    if (first instanceof HTMLInputElement && first.type === 'text') first.select();
   }
 
   /** A click or Space: a checkbox flips, a radio button is chosen. */
@@ -119,6 +122,8 @@ export function startFormDialog(): void {
           input.focus();
           return;
         }
+      } else if (f.kind === 'date') {
+        values[f.id] = textOf(f.id)?.value ?? '';
       } else if (f.kind === 'select') {
         values[f.id] = selectOf(f.id)?.value ?? '';
       } else if (f.kind === 'choice') {

@@ -6,6 +6,7 @@ A JetBrains-style **Git** tool window for VS Code: **Local Changes** with the di
 
 - Changes, Unversioned Files and Merge Conflicts, with file icons from your icon theme and status colors, as a flat list or grouped by directory.
 - Diff preview next to the list: unified or side-by-side, unchanged fragments collapsed, changed words highlighted.
+- The diff's ⚙: **Ignore** (Do Not Ignore, Trim Whitespaces, Ignore Whitespaces, Ignore Whitespaces and Empty Lines), **Highlight Words** or **Highlight Lines**, Show Whitespaces, Show Line Numbers, Use Soft Wraps. Each place (Local Changes, the commit dialog, the diff window, …) keeps its own settings.
 - The diff is editable, like in JetBrains IDEs: type in the current version of the file, or revert one change with its arrow (↶ next to the line numbers in the unified view, » between the sides in side-by-side). The edits go straight to the file, or into its open editor when that has unsaved changes. ⌘Z in the diff undoes them.
 - Commit with **Commit File…** in the context menu, the Commit button on the toolbar or ⌘K.
 
@@ -15,7 +16,7 @@ The **Commit Changes** dialog opens above the whole window. Drag it by its title
 - the commit message, with message history (🕓) and hints;
 - Author, Amend commit and Sign-off commit;
 - Commit Checks;
-- the diff, with a checkbox at each change of a modified file;
+- the diff, with a checkbox at each change of a modified file (while whitespace isn't ignored in its ⚙);
 - Cancel and Commit ∨ (Commit and Push… is in its menu: it commits, then opens the Push dialog).
 
 Exactly the checked files are committed, whatever is staged in the index.
@@ -71,9 +72,11 @@ Prefer the commit form inside the panel? Turn on **Use non-modal commit interfac
 
 ## Log
 
-- Branches on the left: HEAD (Current Branch), Local, Remote and Tags, with a "Branch or tag" search. Click a branch or a tag to jump to its commit, double-click it to see only its history. Favorite branches have a ★ (master and main at first): mark and unmark them with ★ on the toolbar or in the context menu.
+- Branches on the left: HEAD (Current Branch), Local, Remote and Tags, with a "Branch or tag" search. Click a branch or a tag to jump to its commit (the log loads up to it if it's further down), double-click it to see only its history. Favorite branches have a ★ (master and main at first): mark and unmark them with ★ on the toolbar or in the context menu.
 - The commit graph with branch and tag labels, author and date. More history loads as you scroll.
-- Filters: "Text or hash" (`.*` for a regular expression, `Cc` to match case), Branch, User, Date and Paths. The button shows the active value, × clears it.
+- Filters: "Text or hash" (`.*` for a regular expression, `Cc` to match case), and the Branch, User, Date and Paths drop-downs: type to search, pick a value, or **Select…** several branches or users, a period or files and folders; values used lately are under **Recent**. The button shows the active value, × clears it.
+- **Graph Options** next to the filters: sort **By Commit Date** (the default) or **Topologically**, **First Parent**, **No Merges**.
+- **Go To Hash/Branch/Tag** (⌘F in the log, or the magnifier): the log loads up to that commit and selects it. If the filters hide it, you are offered to reset them.
 - On the right, the changed files and details of the selected commit: message, hash, author, date and the branches that contain it.
 - Double-click a file or a commit to open the commit's diff window: its files on the left, the diff on the right.
 - Select several commits with Shift-click, ⌘-click or Shift+↑ ↓: the files on the right are their changes together, below them the details of each one, and the diff window shows those changes together too.

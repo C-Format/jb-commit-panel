@@ -6,6 +6,7 @@ import type { Repository } from './gitApi';
 import { runGitAction } from './logActions';
 import type { FormQuestion, FormValues } from './shared/protocol';
 import { errorText, firstLine } from './util';
+import type { AnswerCheck } from './historyDialogs';
 
 export interface RemotesHost {
   git(): Git;
@@ -15,7 +16,8 @@ export interface RemotesHost {
   showLocalChanges(): Promise<void>;
   resolveConflicts(): Promise<boolean>;
   /** A small form dialog: the values, or undefined when cancelled. */
-  askForm(title: string, q: FormQuestion): Promise<FormValues | undefined>;
+  /** A form dialog; `check` can refuse an answer (the form stays open with the reason). */
+  askForm(title: string, q: FormQuestion, check?: AnswerCheck<FormValues>): Promise<FormValues | undefined>;
 }
 
 interface RemoteItem extends vscode.QuickPickItem {
@@ -72,26 +74,23 @@ export class Remotes {
     if (!root) return undefined;
     const git = this.host.git();
     const taken = new Set(await git.remotes(root));
-    let values = { name: taken.has('origin') ? '' : 'origin', url: '' };
-    let error: string | undefined;
-    for (;;) {
-      const answer = await this.host.askForm('Define Remote', { fields: this.fields(values), ok: 'OK', error });
-      if (!answer) return undefined;
-      values = { name: String(answer.name), url: String(answer.url) };
-      if (taken.has(values.name)) {
-        error = `Remote ${values.name} already exists`;
-        continue;
-      }
-      try {
-        await git.addRemote(root, values.name, values.url);
-      } catch (e) {
-        error = firstLine(errorText(e));
-        continue;
-      }
-      vscode.window.setStatusBarMessage(`$(check) Added remote ${values.name}`, 4000);
-      await this.host.refresh();
-      return values.name;
-    }
+    // Added while the form is open: what git refuses stays in the form with the reason.
+    const answer = await this.host.askForm('Define Remote', { fields: this.fields({ name: taken.has('origin') ? '' : 'origin', url: '' }), ok: 'OK' },
+      async (v) => {
+        const name = String(v.name);
+        if (taken.has(name)) return `Remote ${name} already exists`;
+        try {
+          await git.addRemote(root, name, String(v.url));
+          return undefined;
+        } catch (e) {
+          return firstLine(errorText(e));
+        }
+      });
+    if (!answer) return undefined;
+    const name = String(answer.name);
+    vscode.window.setStatusBarMessage(`$(check) Added remote ${name}`, 4000);
+    await this.host.refresh();
+    return name;
   }
 
   /** Edit Remote: its name (`git remote rename`, its branches follow) and its URL. */
@@ -104,24 +103,23 @@ export class Remotes {
       void vscode.window.showInformationMessage(`There is no remote ${name} any more.`);
       return;
     }
-    let values = { name: remote.name, url: remote.url };
-    let error: string | undefined;
-    for (;;) {
-      const answer = await this.host.askForm('Edit Remote', { fields: this.fields(values), ok: 'OK', error });
-      if (!answer) return;
-      values = { name: String(answer.name), url: String(answer.url) };
+    // Renamed and set while the form is open: what git refuses stays in the form with the reason.
+    const answer = await this.host.askForm('Edit Remote', { fields: this.fields({ name: remote.name, url: remote.url }), ok: 'OK' }, async (v) => {
+      const name = String(v.name);
+      const url = String(v.url);
       try {
-        if (values.name !== remote.name) await git.renameRemote(root, remote.name, values.name);
-        remote.name = values.name;
-        if (values.url !== remote.url) await git.setRemoteUrl(root, remote.name, values.url);
+        if (name !== remote.name) await git.renameRemote(root, remote.name, name);
+        remote.name = name;
+        if (url !== remote.url) await git.setRemoteUrl(root, remote.name, url);
+        remote.url = url;
+        return undefined;
       } catch (e) {
-        error = firstLine(errorText(e));
-        continue;
+        return firstLine(errorText(e));
       }
-      vscode.window.setStatusBarMessage(`$(check) Saved remote ${values.name}`, 4000);
-      await this.host.refresh();
-      return;
-    }
+    });
+    if (!answer) return;
+    vscode.window.setStatusBarMessage(`$(check) Saved remote ${String(answer.name)}`, 4000);
+    await this.host.refresh();
   }
 
   /** Remove Remote: after asking; its remote-tracking branches go too, nothing changes on the server. */

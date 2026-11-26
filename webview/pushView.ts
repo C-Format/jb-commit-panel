@@ -2,7 +2,7 @@
 // commits it would push on the left ("feature → origin : feature"; the remote and the target branch
 // can be changed), the files of the selected row on the right, an optional diff preview below, and
 // Push tags / Cancel / Push ∨ (Force Push) at the bottom. ⇧⌘K, then Enter pushes.
-import type { DiffMode, FileEntry, LogCommit, PushInfo, PushPrefs, ToWebview } from '../src/shared/protocol';
+import type { DiffMode, DiffSettings, FileEntry, LogCommit, PushInfo, PushPrefs, ToWebview } from '../src/shared/protocol';
 import { ChangesTree } from './changesTree';
 import { DiffPane } from './diffPane';
 import { $, attr, dateTime, dragHandle, esc, icon, post, primaryMod, tb } from './dom';
@@ -23,6 +23,7 @@ export function startPushDialog(): void {
     tagsMode: 'all' as 'all' | 'current',
     listWidth: 340,
     topShare: 0.45,
+    settings: undefined as DiffSettings | undefined,
   };
   let info: PushInfo | null = null;
   /** Selected row of the commit list: ALL (the branch) or a commit hash. */
@@ -412,6 +413,7 @@ export function startPushDialog(): void {
     collapse: ui.collapse,
     listWidth: ui.listWidth,
     topShare: ui.topShare,
+    settings: ui.settings,
   });
 
   function savePrefs(): void {
@@ -434,6 +436,7 @@ export function startPushDialog(): void {
     if (typeof p.collapse === 'boolean') ui.collapse = p.collapse;
     if (typeof p.listWidth === 'number' && p.listWidth >= 160) ui.listWidth = p.listWidth;
     if (typeof p.topShare === 'number' && p.topShare >= 0.15 && p.topShare <= 0.85) ui.topShare = p.topShare;
+    if (p.settings && typeof p.settings === 'object') ui.settings = p.settings;
     lastPrefs = JSON.stringify(currentPrefs());
   }
 

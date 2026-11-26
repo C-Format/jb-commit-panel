@@ -1,15 +1,18 @@
 // Diff preview used by the panel and the commit dialog: toolbar (↑ ↓ ✎ ← N/M files → ...), the
 // "hash path / Current version" header and the viewer itself.
 import type { Extension } from '@codemirror/state';
-import type { DiffMessage, DiffMode, FileEntry, SyntaxPalette } from '../src/shared/protocol';
-import { DiffViewer, type InclusionHost } from './diff';
+import type { DiffMessage, DiffMode, DiffSettings, FileEntry, SyntaxPalette } from '../src/shared/protocol';
+import { DiffViewer, type InclusionHost, policyOf } from './diff';
 import { attr, esc, icon, isDark, post } from './dom';
 import { buildHighlight } from './highlight';
 import { languageFor } from './languages';
+import { type PopupItem, togglePopup } from './popup';
 
 export interface DiffPrefs {
   mode: DiffMode;
   collapse: boolean;
+  /** The ⚙ settings of this place's diff. */
+  settings?: DiffSettings;
 }
 
 export interface DiffHost {
@@ -40,7 +43,11 @@ const btn = (act: string, codicon: string, title: string) =>
 export class DiffPane {
   private readonly viewer: DiffViewer;
   private readonly headerEl: HTMLElement;
+  /** Why the changes have no checkboxes (whitespace ignored in the commit dialog). */
+  private readonly noteEl: HTMLElement;
   private readonly emptyEl: HTMLElement;
+  /** The sides shown, to tell "No differences" from "Only whitespace differences" (whitespace ignored). */
+  private texts = { ignoring: false, original: '', modified: '' };
   private readonly countEl: HTMLElement;
   private readonly filePosEl: HTMLElement;
   /** What is currently requested/shown. */
@@ -73,19 +80,24 @@ export class DiffPane {
     ${btn('split', 'split-horizontal', 'Side-by-side viewer')}
     ${btn('unified', 'screen-normal', 'Unified viewer')}
   </span>
+  ${btn('settings', 'settings-gear', 'Settings')}
 </div>
 <div class="diff-header"></div>
+<div class="diff-note" hidden></div>
 <div class="diff-body"><div class="diff-host"></div><div class="diff-empty"></div></div>`;
     const q = (sel: string) => el.querySelector<HTMLElement>(sel)!;
     this.headerEl = q('.diff-header');
+    this.noteEl = q('.diff-note');
     this.emptyEl = q('.diff-empty');
     this.countEl = q('.diff-count');
     this.filePosEl = q('.file-pos');
     this.viewer = new DiffViewer(q('.diff-host'));
 
     q('.diff-toolbar').addEventListener('click', (e) => {
-      const act = (e.target as HTMLElement).closest('[data-act]')?.getAttribute('data-act');
+      const button = (e.target as HTMLElement).closest<HTMLElement>('[data-act]');
+      const act = button?.getAttribute('data-act');
       switch (act) {
+        case 'settings': return this.openSettings(button!);
         case 'prev': return this.viewer.prev();
         case 'next': return this.viewer.next();
         case 'edit': return this.openSource();
@@ -158,6 +170,7 @@ export class DiffPane {
     this.emptyEl.textContent = text;
     this.emptyEl.hidden = false;
     this.headerEl.innerHTML = '';
+    this.noteEl.hidden = true;
     this.countEl.textContent = '';
     this.updateFilePos();
   }
@@ -226,6 +239,7 @@ export class DiffPane {
   }
 
   private onEdit(path: string, change: { content?: string; count: number }): void {
+    if (change.content !== undefined) this.texts.modified = change.content;
     this.setCount(change.count);
     if (change.content === undefined) return;
     if (this.edit && this.edit.path !== path) this.flushEdit();
@@ -244,11 +258,41 @@ export class DiffPane {
   }
 
   private setCount(count: number): void {
-    this.countEl.textContent = count === 0 ? 'No differences' : `${count} difference${count === 1 ? '' : 's'}`;
+    const t = this.texts;
+    this.countEl.textContent = count > 0 ? `${count} difference${count === 1 ? '' : 's'}`
+      : t.ignoring && lf(t.original) !== lf(t.modified) ? 'Only whitespace differences' : 'No differences';
   }
 
   private renderKey(m: DiffMessage): string {
-    return `${m.version}|${this.host.prefs.mode}|${this.host.prefs.collapse}`;
+    const p = this.host.prefs;
+    return `${m.version}|${p.mode}|${p.collapse}|${JSON.stringify(p.settings ?? {})}`;
+  }
+
+  /** ⚙: what differences count and how they are marked, whitespace, line numbers, soft wraps (JB style). */
+  private openSettings(anchor: HTMLElement): void {
+    const s = this.host.prefs.settings ?? {};
+    const p = policyOf(s);
+    const set = (change: DiffSettings) => {
+      this.host.prefs.settings = { ...s, ...change };
+      this.prefsChanged();
+    };
+    const choice = (label: string, on: boolean, change: DiffSettings, title: string): PopupItem =>
+      ({ label, checked: on, title, run: () => set(change) });
+    togglePopup(anchor, [
+      { kind: 'header', label: 'Ignore' },
+      choice('Do Not Ignore', p.ignore === 'none', { ignore: 'none' }, 'Every difference counts'),
+      choice('Trim Whitespaces', p.ignore === 'trim', { ignore: 'trim' }, 'Whitespace at the start and the end of lines doesn’t count'),
+      choice('Ignore Whitespaces', p.ignore === 'whitespace', { ignore: 'whitespace' }, 'Whitespace doesn’t count anywhere in a line'),
+      choice('Ignore Whitespaces and Empty Lines', p.ignore === 'emptyLines', { ignore: 'emptyLines' },
+        'Whitespace, blank lines added or removed and lines broken differently don’t count'),
+      { kind: 'header', label: 'Highlighting' },
+      choice('Highlight Words', p.highlight === 'words', { highlight: 'words' }, 'The changed words of changed lines are marked'),
+      choice('Highlight Lines', p.highlight === 'lines', { highlight: 'lines' }, 'Changed lines are marked as a whole'),
+      { kind: 'separator' },
+      { label: 'Show Whitespaces', checked: !!s.whitespace, run: () => set({ whitespace: !s.whitespace }) },
+      { label: 'Show Line Numbers', checked: s.lineNumbers !== false, run: () => set({ lineNumbers: s.lineNumbers === false }) },
+      { label: 'Use Soft Wraps', checked: !!s.wrap, run: () => set({ wrap: !s.wrap }) },
+    ], { id: 'diffSettings' });
   }
 
   private prefsChanged(): void {
@@ -264,6 +308,7 @@ export class DiffPane {
     b('collapse').classList.toggle('on', collapse);
     b('split').classList.toggle('on', mode === 'split');
     b('unified').classList.toggle('on', mode === 'unified');
+    b('settings').setAttribute('aria-haspopup', 'menu');
   }
 
   private gotoFile(delta: number): void {
@@ -284,6 +329,7 @@ export class DiffPane {
     if (m.status !== 'text') {
       this.viewer.destroy();
       this.countEl.textContent = '';
+      this.noteEl.hidden = true;
       this.emptyEl.hidden = false;
       this.emptyEl.textContent =
         m.status === 'binary' ? 'Binary files differ'
@@ -293,17 +339,25 @@ export class DiffPane {
     }
     this.emptyEl.hidden = true;
     const path = m.path;
+    const settings = this.host.prefs.settings;
+    const ignoring = policyOf(settings).ignore !== 'none';
+    const inclusion = m.editable && m.partial ? this.host.inclusion?.(path) : undefined;
+    // The checkboxes belong to the blocks of the full diff: ignoring whitespace makes other blocks.
+    this.noteEl.hidden = !(inclusion && ignoring);
+    this.noteEl.textContent = 'Whitespaces are ignored, so the changes have no checkboxes (⚙ → Do Not Ignore)';
+    this.texts = { ignoring, original: m.original, modified: m.modified };
     const count = this.viewer.render({
       original: m.original,
       modified: m.modified,
       mode,
       collapse: this.host.prefs.collapse,
+      settings,
       language: languageFor(m.path),
       highlight: this.highlight,
       dark: this.dark,
       scrollTop: keepScroll ? this.viewer.scrollTop : 0,
       editable: m.editable ? { onChange: (change) => this.onEdit(path, change), passKey: this.host.passKey } : undefined,
-      inclusion: m.editable && m.partial ? this.host.inclusion?.(path) : undefined,
+      inclusion: ignoring ? undefined : inclusion,
     });
     this.setCount(count);
   }

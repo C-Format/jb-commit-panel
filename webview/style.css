@@ -391,6 +391,28 @@ body.busy .commit-status::before {
 .diff-header.split { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .diff-header.split .side { padding: 2px 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .diff-header.split .side:first-child { color: var(--muted); }
+/* Why there are no checkboxes at the changes (whitespace ignored in the commit dialog). */
+.diff-note {
+  flex: none;
+  padding: 3px 6px;
+  border-bottom: 1px solid var(--border);
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.diff-note[hidden] { display: none; }
+/* Show Whitespaces (⚙): dots and arrows in the theme's whitespace color. */
+.diff-pane .cm-editor .cm-highlightSpace {
+  background-image: radial-gradient(circle at 50% 55%, var(--vscode-editorWhitespace-foreground, var(--muted)) 15%, transparent 20%);
+}
+.diff-pane .cm-editor .cm-highlightTab { position: relative; background-image: none; }
+.diff-pane .cm-editor .cm-highlightTab::before {
+  content: '→';
+  position: absolute;
+  left: 0;
+  color: var(--vscode-editorWhitespace-foreground, var(--muted));
+}
 
 .diff-body { flex: 1; position: relative; min-height: 0; }
 .diff-host { position: absolute; inset: 0; background: var(--vscode-editor-background); }
@@ -423,6 +445,8 @@ body.busy .commit-status::before {
 .diff-host .jb-mod .cm-changedText { background: var(--jb-mod-word) !important; border-radius: 2px; }
 .diff-host .jb-del .cm-changedText { background: var(--jb-del-word) !important; border-radius: 2px; }
 .diff-host .jb-whole .cm-changedText { background: none !important; }
+/* ⚙ Highlight Lines: the changed lines without their changed words. */
+.diff-host .jb-hl-lines .cm-changedText, .diff-host .jb-hl-lines .cm-deletedChunk .cm-deletedText { background: none !important; }
 
 /* Unified view: old lines are rendered as a block above the new ones. */
 .diff-host .cm-deletedChunk {
@@ -605,6 +629,47 @@ body[data-view="dialog"] {
 }
 .menu .kbd { margin-left: auto; padding-left: 28px; opacity: 0.7; }
 
+/* Drop-down popups (popup.ts): the diff's ⚙, the Log's filters and Graph Options */
+.popup {
+  display: flex;
+  flex-direction: column;
+  min-width: 180px;
+  max-width: min(480px, calc(100vw - 8px));
+  box-sizing: border-box;
+}
+.popup:focus { outline: none; }
+.popup-search {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  margin-bottom: 4px;
+  padding: 0 6px;
+  border: 1px solid var(--vscode-input-border, transparent);
+  border-radius: 4px;
+  background: var(--vscode-input-background);
+  color: var(--vscode-input-foreground);
+}
+.popup-search:focus-within { border-color: var(--vscode-focusBorder); }
+.popup-search .codicon { opacity: 0.7; }
+.popup-search input { flex: 1; min-width: 0; border: 0; outline: none; background: none; color: inherit; font: inherit; }
+.popup-list { min-height: 0; overflow-y: auto; }
+.popup .item { height: 24px; gap: 6px; padding: 0 8px; cursor: default; }
+.popup .item:hover { background: none; color: inherit; }
+.popup .item.disabled { opacity: 0.5; }
+.popup .item.active {
+  background: var(--vscode-menu-selectionBackground, var(--vscode-list-activeSelectionBackground));
+  color: var(--vscode-menu-selectionForeground, var(--vscode-list-activeSelectionForeground));
+}
+.popup-check { flex: none; width: 16px; display: inline-flex; justify-content: center; }
+.popup-icon { flex: none; display: inline-flex; }
+.popup-label { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.popup-hint { flex: 0 1 auto; min-width: 0; margin-left: auto; padding-left: 16px; overflow: hidden; text-overflow: ellipsis; opacity: 0.65; }
+.popup-header { padding: 6px 8px 2px; font-size: 0.9em; color: var(--muted); white-space: nowrap; }
+.popup-sep { height: 1px; margin: 4px 6px; background: var(--vscode-menu-separatorBackground, var(--vscode-widget-border, var(--border))); }
+.popup-empty { padding: 4px 8px; color: var(--muted); white-space: nowrap; }
+
 /* ------------------------------------------------------------ panel tabs: Local Changes | Log */
 
 .panel-root { height: 100%; display: flex; flex-direction: column; }
@@ -722,13 +787,16 @@ body[data-view="dialog"] {
 .ref-icon.favorite { color: var(--vscode-charts-yellow, #d7ba7d); }
 .ref-icon.favorite .codicon { font-size: 12px; }
 
+/* Narrow, the filters go on to a second line instead of under the details pane. */
 .log-toolbar {
   flex: none;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 2px;
-  height: 34px;
-  padding: 0 4px 0 0;
+  min-height: 34px;
+  box-sizing: border-box;
+  padding: 4px 4px 4px 0;
   border-bottom: 1px solid var(--border);
 }
 .log-toolbar .text-filter { flex: 0 1 260px; min-width: 130px; margin: 0 6px 0 6px; }
@@ -1053,6 +1121,10 @@ body[data-view="message"], body[data-view="rebase"] {
 .form-group { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; white-space: nowrap; }
 .form-group::after { content: ''; flex: 1; height: 1px; background: var(--border); }
 select.form-input { padding: 0 4px; }
+/* A date (Select Period): the browser's picker, its icon readable on a dark theme. */
+.form-date { justify-self: start; min-width: 160px; }
+body.vscode-dark .form-date, body.vscode-high-contrast:not(.vscode-high-contrast-light) .form-date { color-scheme: dark; }
+.form-date::-webkit-calendar-picker-indicator { cursor: pointer; }
 .radio {
   position: relative;
   width: 14px;

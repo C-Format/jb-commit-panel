@@ -14,6 +14,23 @@ export type ViewKind = 'panel' | 'dialog' | 'diff' | 'push' | 'message' | 'rebas
 
 export type DiffMode = 'split' | 'unified';
 
+/** ⚙ of the diff, JB style: which differences don't count. */
+export type IgnorePolicy = 'none' | 'trim' | 'whitespace' | 'emptyLines';
+/** ⚙ of the diff: the changed words of the changed lines are marked, or the lines as a whole (JB style "Highlight words / lines"). */
+export type HighlightPolicy = 'words' | 'lines';
+
+/** The diff's ⚙ settings, kept per place (Local Changes, commit dialog, diff window, …) like JB does. */
+export interface DiffSettings {
+  ignore?: IgnorePolicy;
+  highlight?: HighlightPolicy;
+  /** Show Whitespaces. */
+  whitespace?: boolean;
+  /** Show Line Numbers (on unless false). */
+  lineNumbers?: boolean;
+  /** Use Soft Wraps. */
+  wrap?: boolean;
+}
+
 /** How to draw a file icon: an image from the icon theme, or a CSS class generated for font icons. */
 export type IconRef = { src: string } | { cls: string };
 
@@ -118,6 +135,7 @@ export interface DialogPrefs {
   /** Share of the width given to files and message when the diff is beside them (short windows). */
   leftShare?: number;
   signOff?: boolean;
+  settings?: DiffSettings;
 }
 
 // ---------------------------------------------------------------- Log
@@ -172,7 +190,9 @@ export type FormField =
   /** One of several options (radio buttons), under its label as a group title. */
   | { kind: 'choice'; id: string; label?: string; value: string; options: Array<{ value: string; label: string }> }
   /** A drop-down list. */
-  | { kind: 'select'; id: string; label: string; value?: string; options: Array<{ value: string; label: string }> };
+  | { kind: 'select'; id: string; label: string; value?: string; options: Array<{ value: string; label: string }> }
+  /** A date, "YYYY-MM-DD" (empty: none), with the browser's date picker. */
+  | { kind: 'date'; id: string; label: string; value?: string };
 
 export type FormValues = Record<string, string | boolean>;
 
@@ -214,18 +234,27 @@ export interface LogFilter {
   text: string;
   regex: boolean;
   matchCase: boolean;
-  /** Revision to show (a branch, a tag, "HEAD"); none means all branches. */
-  branch?: string;
-  /** Compare with Current Branch: the commits of `head` that `base` doesn't have (instead of `branch`). */
+  /** Revisions to show (branches, tags, "HEAD"); none means all branches. */
+  branches?: string[];
+  /** Compare with Current Branch: the commits of `head` that `base` doesn't have (instead of `branches`). */
   compare?: { base: string; head: string };
-  user?: string;
+  /** Author names (any of them). */
+  users?: string[];
   since?: string;
   until?: string;
   /** What the Date button shows, e.g. "Last 7 days". */
   dateLabel?: string;
   /** Repo-relative paths. */
   paths?: string[];
+  /** Graph Options: by commit date (JB style default, git --date-order) or topologically (--topo-order). */
+  order?: LogOrder;
+  /** Graph Options: only the first parent of merges (--first-parent). */
+  firstParent?: boolean;
+  /** Graph Options: no merge commits (--no-merges). */
+  noMerges?: boolean;
 }
+
+export type LogOrder = 'date' | 'topo';
 
 export type LogPickKind = 'branch' | 'user' | 'date' | 'paths';
 
@@ -236,6 +265,7 @@ export interface DiffWindowPrefs {
   groupByDir?: boolean;
   /** Width of the file list, px. */
   listWidth?: number;
+  settings?: DiffSettings;
 }
 
 // ---------------------------------------------------------------- stopped operations, history edits
@@ -325,6 +355,7 @@ export interface PushPrefs {
   listWidth?: number;
   /** Share of the height given to the lists when the preview is shown. */
   topShare?: number;
+  settings?: DiffSettings;
 }
 
 /** Fixup… / Squash Into… from the Log: the commit dialog makes a "fixup! …" / "squash! …" commit for it. */
@@ -424,9 +455,17 @@ export type ToWebview =
   }
   | { type: 'logContains'; hash: string; branches: string[] }
   | { type: 'logPicked'; kind: LogPickKind; filter: Partial<LogFilter> }
-  /** Go to Parent / Child Commit (context menu of a commit). */
-  /** Go to Parent / Child Commit, or to this commit itself (Show All Affected Files of a file's history). */
-  | { type: 'logNavigate'; hash: string; to: 'parent' | 'child' | 'self' }
+  /**
+   * Go to Parent / Child Commit, or to this commit itself (Show All Affected Files of a file's history, Go To
+   * Hash/Branch/Tag); not loaded yet, the log loads up to it. `label`: what to call it if it isn't in the log.
+   */
+  | { type: 'logNavigate'; hash: string; to: 'parent' | 'child' | 'self'; label?: string }
+  /** Where a commit is in the log as filtered now (−1: not there); `requestId` of the logLocate. */
+  | { type: 'logLocated'; requestId: number; hash: string; index: number }
+  /** The commit wasn't in the log because of the filters, and the user chose Reset Filters: show it without them. */
+  | { type: 'logResetFilters'; hash: string; label: string }
+  /** The authors for the User filter, and the user's own name ("me"). */
+  | { type: 'logUsers'; users: string[]; me?: string }
   /** Compare with Current Branch: show the commits of `head` that `base` doesn't have. */
   | { type: 'logCompare'; base: string; head: string }
   /** Switch the panel to a tab (e.g. Local Changes after a merge stopped on conflicts). */
@@ -535,7 +574,13 @@ export type FromWebview =
   | { type: 'logLoad'; requestId: number; filter: LogFilter; skip: number; count: number }
   /** `hashes`: several selected commits, in the order of the Log (newest first); `hash` is the focused one. */
   | { type: 'logSelect'; hash: string; hashes?: string[] }
+  /** "Select…" of a filter drop-down: several branches or users, a period, files and folders. */
   | { type: 'logPick'; kind: LogPickKind; filter: LogFilter }
+  /** Where a commit not loaded yet is in the log (a branch clicked in the Branches pane, Go to Parent, …). */
+  | { type: 'logLocate'; requestId: number; filter: LogFilter; hash: string; label: string }
+  | { type: 'logUsersRequest' }
+  /** ⌘F in the Log: Go To Hash/Branch/Tag. */
+  | { type: 'logGoTo' }
   | { type: 'logShowDiff'; hash: string; path?: string; hashes?: string[] }
   /** Log toolbar buttons and the Delete key in the Branches pane. */
   | {

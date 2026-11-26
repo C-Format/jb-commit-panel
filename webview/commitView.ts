@@ -2,7 +2,8 @@
 // commit message on the left, Git options on the right, the diff below, Cancel / Commit at the bottom.
 // When the tab is too short for that, the diff moves to the right of everything else.
 import {
-  CHECK_DESCRIPTIONS, CHECK_TITLES, NO_COMMIT_CHECKS, type CommitChecks, type DialogPrefs, type DiffMode, type FileKind, type FixupTarget,
+  CHECK_DESCRIPTIONS, CHECK_TITLES, NO_COMMIT_CHECKS, type CommitChecks, type DialogPrefs, type DiffMode, type DiffSettings, type FileKind,
+  type FixupTarget,
   type PartialContent, type StateMessage, type ToWebview,
 } from '../src/shared/protocol';
 import { ChangesTree } from './changesTree';
@@ -27,6 +28,7 @@ interface DialogUi {
   topShare: number;
   leftShare: number;
   signOff: boolean;
+  settings?: DiffSettings;
 }
 
 export function startDialog(): void {
@@ -220,6 +222,7 @@ export function startDialog(): void {
         topShare: ui.topShare,
         leftShare: ui.leftShare,
         signOff: ui.signOff,
+        settings: ui.settings,
       };
       const json = JSON.stringify(prefs);
       if (json === lastPrefs) return;
@@ -237,6 +240,7 @@ export function startDialog(): void {
     if (share(p.topShare)) ui.topShare = p.topShare!;
     if (share(p.leftShare)) ui.leftShare = p.leftShare!;
     if (typeof p.signOff === 'boolean') ui.signOff = p.signOff;
+    if (p.settings && typeof p.settings === 'object') ui.settings = p.settings;
     lastPrefs = '';
   }
 

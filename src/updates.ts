@@ -8,6 +8,7 @@ import type { Git } from './git';
 import type { Repository } from './gitApi';
 import { runGitAction } from './logActions';
 import type { FormQuestion, FormValues } from './shared/protocol';
+import type { AnswerCheck } from './historyDialogs';
 
 export interface UpdatesHost {
   git(): Git;
@@ -16,7 +17,8 @@ export interface UpdatesHost {
   refresh(): Promise<void>;
   showLocalChanges(): Promise<void>;
   resolveConflicts(): Promise<boolean>;
-  askForm(title: string, q: FormQuestion): Promise<FormValues | undefined>;
+  /** A form dialog; `check` can refuse an answer (the form stays open with the reason). */
+  askForm(title: string, q: FormQuestion, check?: AnswerCheck<FormValues>): Promise<FormValues | undefined>;
   /** The workspace's memory: the update method and the options of Pull… and Merge…, per project like JetBrains. */
   readonly state: vscode.Memento;
   /** Favorite branches first in the Merge… list. */

@@ -158,11 +158,24 @@ async function main() {
     assert.deepEqual(await subjects({ text: 'SIGNED', matchCase: true }), []);
     assert.deepEqual(await subjects({ text: 'm.ne', regex: true }), ['mine']);
     assert.deepEqual(await subjects({ text: 'm.ne' }), [], 'not a regex unless asked');
-    assert.deepEqual(await subjects({ author: 'Other Person' }), ['signed']);
+    assert.deepEqual(await subjects({ authors: ['Other Person'] }), ['signed']);
+    assert.equal((await subjects({ authors: ['Other Person', 'Test'] })).length, 6, 'several users: commits of any of them');
     const mine = all.find((c) => c.subject === 'mine')!;
     assert.deepEqual(await subjects({ text: mine.hash.slice(0, 8) }), ['mine'], 'hash prefix');
-    assert.deepEqual(await subjects({ ref: 'other' }), ['other', 'signed', 'message only', 'init']);
+    assert.deepEqual(await subjects({ refs: ['other'] }), ['other', 'signed', 'message only', 'init']);
+    assert.equal((await subjects({ refs: ['other', 'main'] })).length, 6, 'several branches');
     assert.deepEqual(await subjects({ paths: ['dir/c.txt'] }), ['signed', 'message only', 'init']);
+    // Graph Options: by commit date (default) the merge's first parent comes first, the newer one; topologically
+    // the merged branch comes right below the merge (JB style "incoming commits first").
+    assert.deepEqual(await subjects({ refs: ['main'] }), ['merge', 'mine', 'other', 'signed', 'message only', 'init']);
+    assert.deepEqual(await subjects({ refs: ['main'], order: 'topo' }), ['merge', 'other', 'mine', 'signed', 'message only', 'init']);
+    assert.deepEqual(await subjects({ refs: ['main'], firstParent: true }), ['merge', 'mine', 'signed', 'message only', 'init']);
+    assert.ok(!(await subjects({ noMerges: true })).includes('merge'), 'no merges');
+    // Where a commit is in the log as filtered (the Log loads up to it), −1 when the filters leave it out.
+    assert.equal(await git.logIndex(root, {}, mine.hash), all.findIndex((c) => c.hash === mine.hash));
+    assert.equal(await git.logIndex(root, { refs: ['main'], order: 'topo' }, mine.hash), 2);
+    assert.equal(await git.logIndex(root, { refs: ['other'] }, mine.hash), -1, 'not on that branch');
+    assert.equal(await git.logIndex(root, { authors: ['Other Person'] }, mine.hash), -1, 'not that user');
 
     const signed = all.find((c) => c.subject === 'signed')!;
     const details = await git.commitDetails(root, all[0].hash);

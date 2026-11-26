@@ -170,18 +170,9 @@ export class Git {
    * Without `ref` it is everything: local and remote branches, tags and HEAD.
    */
   async log(root: string, q: LogQuery): Promise<{ commits: LogCommit[]; hasMore: boolean }> {
-    const args = ['log', '--topo-order', '--no-color', `--format=${LOG_FORMAT}`, `--max-count=${q.count + 1}`];
+    const args = ['log', '--no-color', `--format=${LOG_FORMAT}`, `--max-count=${q.count + 1}`];
     if (q.skip) args.push(`--skip=${q.skip}`);
-    const patterns = !!(q.text || q.author);
-    if (patterns) args.push('--extended-regexp');
-    if (patterns && !q.matchCase) args.push('--regexp-ignore-case');
-    if (q.text) args.push(`--grep=${q.regex ? q.text : escapeRegExp(q.text)}`);
-    if (q.author) args.push(`--author=${escapeRegExp(q.author)}`);
-    if (q.since) args.push(`--since=${q.since}`);
-    if (q.until) args.push(`--until=${q.until}`);
-    if (q.ref) args.push(q.ref);
-    else args.push('--branches', '--remotes', '--tags', 'HEAD');
-    args.push('--', ...(q.paths ?? []));
+    args.push(...logSelection(q));
 
     let commits: LogCommit[];
     try {
@@ -203,6 +194,15 @@ export class Git {
       }
     }
     return { commits, hasMore };
+  }
+
+  /**
+   * Where the commit is in the log of this query (from 0), −1 when the query leaves it out: the Log loads
+   * up to it before showing it (a branch clicked in the Branches pane, Go To Hash/Branch/Tag).
+   */
+  async logIndex(root: string, q: Omit<LogQuery, 'skip' | 'count'>, hash: string): Promise<number> {
+    const out = await this.text(root, ['log', '--no-color', '--format=%H', ...logSelection(q)]).catch(() => '');
+    return out.split('\n').indexOf(hash);
   }
 
   private async hasNoCommits(root: string): Promise<boolean> {
@@ -1120,22 +1120,46 @@ export interface Outgoing {
 }
 
 export interface LogQuery {
-  /** Branch, tag or other revision to show; undefined means all branches, remotes, tags and HEAD. */
-  ref?: string;
+  /** Branches, tags or other revisions to show; none means all branches, remotes, tags and HEAD. */
+  refs?: string[];
   /** Message text (or a hash) to look for. */
   text?: string;
   regex?: boolean;
   matchCase?: boolean;
-  author?: string;
+  /** Author names: commits of any of them. */
+  authors?: string[];
   /** Anything `git log --since/--until` understands, e.g. "2026-11-01" or "7 days ago". */
   since?: string;
   until?: string;
   paths?: string[];
+  /** By commit date (the default, like JB's) or topologically: children always come before their parents. */
+  order?: 'date' | 'topo';
+  firstParent?: boolean;
+  noMerges?: boolean;
   skip?: number;
   count: number;
 }
 
 const LOG_FORMAT = '%x1e%H%x1f%P%x1f%an%x1f%ae%x1f%at%x1f%D%x1f%s';
+
+/** The order, filters and revisions of a `git log` of the Log, after its format and paging options. */
+function logSelection(q: Omit<LogQuery, 'skip' | 'count'>): string[] {
+  const args = [q.order === 'topo' ? '--topo-order' : '--date-order'];
+  if (q.firstParent) args.push('--first-parent');
+  if (q.noMerges) args.push('--no-merges');
+  const authors = q.authors?.filter(Boolean) ?? [];
+  const patterns = !!(q.text || authors.length);
+  if (patterns) args.push('--extended-regexp');
+  if (patterns && !q.matchCase) args.push('--regexp-ignore-case');
+  if (q.text) args.push(`--grep=${q.regex ? q.text : escapeRegExp(q.text)}`);
+  for (const a of authors) args.push(`--author=${escapeRegExp(a)}`);
+  if (q.since) args.push(`--since=${q.since}`);
+  if (q.until) args.push(`--until=${q.until}`);
+  if (q.refs?.length) args.push(...q.refs);
+  else args.push('--branches', '--remotes', '--tags', 'HEAD');
+  args.push('--', ...(q.paths ?? []));
+  return args;
+}
 const DETAILS_FORMAT = '%H%x00%P%x00%an%x00%ae%x00%at%x00%cn%x00%ce%x00%ct%x00%B';
 
 function parseDetails(out: string): CommitDetails {

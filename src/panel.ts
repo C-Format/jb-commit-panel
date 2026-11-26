@@ -193,6 +193,8 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
   private readonly dialogSize: ModalSize;
   /** Log tab of the panel. */
   readonly log: GitLog;
+  /** What the Log posts while the smoke test hands it a message (`logMessage`). */
+  private logCapture?: ToWebview[];
   /** Modal diff window for the files of a commit. */
   readonly diffWindow: DiffWindow;
   /** Branch and commit actions of the Log. */
@@ -250,7 +252,7 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
       refresh: () => this.refresh(),
       showLocalChanges: () => this.showTab('changes'),
       resolveConflicts: () => this.conflicts.showAfterOperation(),
-      askForm: (title, q) => this.formDialog.ask(title, q),
+      askForm: (title, q, check) => this.formDialog.ask(title, q, check),
     });
     this.conflicts = new ConflictsDialog({
       git: () => this.git,
@@ -286,11 +288,13 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
       root: () => this.root,
       icons: this.icons,
       post: (m) => {
+        this.logCapture?.push(m);
         if (this.panelClient) this.postTo(this.panelClient, m);
       },
       panelUri: (u) => this.panelClient?.webview.asWebviewUri(u).toString() ?? u.toString(),
       showDiff: (diff) => this.diffWindow.show(diff),
       state: ctx.workspaceState,
+      askForm: (title, q, check) => this.formDialog.ask(title, q, check),
     });
     this.actions = new LogActions({
       git: () => this.git,
@@ -343,7 +347,7 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
       showDiff: (diff) => this.diffWindow.show(diff),
       showLocalChanges: () => this.showTab('changes'),
       resolveConflicts: () => this.conflicts.showAfterOperation(),
-      askForm: (title, q) => this.formDialog.ask(title, q),
+      askForm: (title, q, check) => this.formDialog.ask(title, q, check),
     });
     this.pushDialog = new PushDialog({
       git: () => this.git,
@@ -374,7 +378,7 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
       refresh: () => this.refresh(),
       showLocalChanges: () => this.showTab('changes'),
       resolveConflicts: () => this.conflicts.showAfterOperation(),
-      askForm: (title, q) => this.formDialog.ask(title, q),
+      askForm: (title, q, check) => this.formDialog.ask(title, q, check),
       state: ctx.workspaceState,
       favorites: async () => (this.root ? this.log.favoritesOf(await this.git.refs(this.root)) : []),
     });
@@ -1417,6 +1421,19 @@ export class LocalChangesView implements vscode.WebviewViewProvider, vscode.Disp
     await this.ctx.workspaceState.update(DRAFT_KEY, draft);
     if (this.panelClient) this.postTo(this.panelClient, { type: 'setMessage', message });
     if (this.dialog) this.postTo(this.dialog.client, { type: 'setMessage', message });
+  }
+
+  /** For the smoke test: a message to the Log as its webview would send it, and what the Log posted back. */
+  async logMessage(m: FromWebview): Promise<ToWebview[]> {
+    if (!GitLog.handles(m)) return [];
+    const posted: ToWebview[] = [];
+    this.logCapture = posted;
+    try {
+      await this.log.handle(m);
+    } finally {
+      this.logCapture = undefined;
+    }
+    return posted;
   }
 
   async showTab(tab: 'changes' | 'stash' | 'log'): Promise<void> {

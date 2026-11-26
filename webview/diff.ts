@@ -10,10 +10,10 @@ import {
 import { EditorState, type Extension, Prec, RangeSetBuilder, StateEffect, StateField, Text } from '@codemirror/state';
 import {
   type BlockInfo, BlockType, Decoration, type DecorationSet, EditorView, gutter, GutterMarker, highlightSpecialChars,
-  keymap, lineNumbers, ViewPlugin, type ViewUpdate,
+  highlightWhitespace, keymap, lineNumbers, ViewPlugin, type ViewUpdate,
 } from '@codemirror/view';
 import { textHash } from '../src/shared/hash';
-import type { DiffMode } from '../src/shared/protocol';
+import type { DiffMode, DiffSettings, HighlightPolicy, IgnorePolicy } from '../src/shared/protocol';
 
 export type { DiffMode };
 
@@ -43,6 +43,8 @@ export interface DiffOptions {
   modified: string;
   mode: DiffMode;
   collapse: boolean;
+  /** The ⚙ settings: ignored differences, highlighting, whitespace, line numbers, soft wraps. */
+  settings?: DiffSettings;
   language: Extension | null;
   highlight: Extension;
   dark: boolean;
@@ -70,21 +72,71 @@ function lineOffsets(lines: string[]): number[] {
   return out;
 }
 
+/** What the ⚙ of the diff sets: which differences count, how they are marked. */
+export interface DiffPolicy {
+  ignore: IgnorePolicy;
+  highlight: HighlightPolicy;
+}
+
+/** The policy of the ⚙ settings (anything unknown, e.g. from an older version's state, is the default). */
+export function policyOf(s: DiffSettings | undefined): DiffPolicy {
+  const ignore = s?.ignore;
+  return {
+    ignore: ignore === 'trim' || ignore === 'whitespace' || ignore === 'emptyLines' ? ignore : 'none',
+    highlight: s?.highlight === 'lines' ? 'lines' : 'words',
+  };
+}
+
+/** Whitespace on a line (not line breaks). */
+const BLANK = /^[^\S\n]*$/;
+
+/** The key two lines are matched by: whitespace trimmed at the ends or left out entirely when it is ignored. */
+function lineKey(ignore: IgnorePolicy): (line: string) => string {
+  if (ignore === 'trim') return (line) => line.trim();
+  if (ignore === 'whitespace' || ignore === 'emptyLines') return (line) => line.replace(/\s+/g, '');
+  return (line) => line;
+}
+
+/** True when [from, to) of `text` touches only whitespace at the start or the end of its line. */
+function atLineEdge(text: string, from: number, to: number): boolean {
+  const start = text.lastIndexOf('\n', from - 1) + 1;
+  let end = text.indexOf('\n', to);
+  if (end < 0) end = text.length;
+  return BLANK.test(text.slice(start, to)) || BLANK.test(text.slice(from, end));
+}
+
+/** A word-level change inside a block that the ignore policy doesn't count (whitespace only). */
+function ignorable(ch: Change, a: string, b: string, ignore: IgnorePolicy): boolean {
+  if (ignore === 'none') return false;
+  const da = a.slice(ch.fromA, ch.toA);
+  const db = b.slice(ch.fromB, ch.toB);
+  if (ignore === 'emptyLines') return !/\S/.test(da) && !/\S/.test(db);
+  if (!BLANK.test(da) || !BLANK.test(db)) return false;
+  return ignore === 'whitespace' || (atLineEdge(a, ch.fromA, ch.toA) && atLineEdge(b, ch.fromB, ch.toB));
+}
+
 /**
  * JetBrains-style diff: match whole lines first, then find word-level changes inside modified
  * blocks. Plain character diffs tend to drag neighbouring lines into a change (an inserted line
  * shows up as "previous line deleted and re-added"); diffing lines first keeps blocks clean.
+ *
+ * Ignored whitespace (⚙): lines that differ only in whitespace match (trimmed at the ends, or all of it), and
+ * changes inside a block that are only whitespace aren't marked; with empty lines ignored too, blocks that
+ * only add or remove blank lines or break lines differently don't count. (CodeMirror tidies the result
+ * up afterwards, makePresentable: words, changes less than 3 characters apart joined.)
  */
-export function lineThenWordDiff(a: string, b: string): readonly Change[] {
+export function lineThenWordDiff(a: string, b: string, ignore: IgnorePolicy = 'none'): readonly Change[] {
   const la = splitLines(a);
   const lb = splitLines(b);
+  const key = lineKey(ignore);
   // Encode every distinct line as one character so the fast string diff works on lines.
   const ids = new Map<string, number>();
   const encode = (lines: string[]) => {
     let out = '';
     for (const line of lines) {
-      let id = ids.get(line);
-      if (id === undefined) ids.set(line, (id = ids.size));
+      const k = key(line);
+      let id = ids.get(k);
+      if (id === undefined) ids.set(k, (id = ids.size));
       out += String.fromCharCode(0x100 + id);
     }
     return out;
@@ -95,21 +147,24 @@ export function lineThenWordDiff(a: string, b: string): readonly Change[] {
 
   const offA = lineOffsets(la);
   const offB = lineOffsets(lb);
+  const trim = (s: string, from: number, to: number) => (to > from && s.charCodeAt(to - 1) === 10 ? to - 1 : to);
+  const squash = (s: string) => s.replace(/\s+/g, '');
   const out: Change[] = [];
   for (const c of rawDiff(ea, eb, LIMITS)) {
     const fa = offA[c.fromA], ta = offA[c.toA], fb = offB[c.fromB], tb = offB[c.toB];
+    const blockA = a.slice(fa, ta);
+    const blockB = b.slice(fb, tb);
+    // Blank lines added or removed, a line broken in two or joined: nothing but whitespace differs.
+    if (ignore === 'emptyLines' && squash(blockA) === squash(blockB)) continue;
     if (fa === ta || fb === tb) {
       out.push(new Change(fa, ta, fb, tb)); // whole lines inserted or deleted
       continue;
     }
-    const blockA = a.slice(fa, ta);
-    const blockB = b.slice(fb, tb);
-    const inner = presentableDiff(blockA, blockB, { scanLimit: 2000, timeout: 100 });
+    const inner = presentableDiff(blockA, blockB, { scanLimit: 2000, timeout: 100 }).filter((ch) => !ignorable(ch, blockA, blockB, ignore));
     let changed = 0;
     for (const ch of inner) changed += ch.toA - ch.fromA + ch.toB - ch.fromB;
-    if (inner.length > 40 || changed > 0.7 * (blockA.length + blockB.length)) {
+    if (!inner.length || inner.length > 40 || changed > 0.7 * (blockA.length + blockB.length)) {
       // Lines are too different for word highlighting to help: mark the block as a whole.
-      const trim = (s: string, from: number, to: number) => (to > from && s.charCodeAt(to - 1) === 10 ? to - 1 : to);
       out.push(new Change(fa, trim(a, fa, ta), fb, trim(b, fb, tb)));
     } else {
       for (const ch of inner) out.push(new Change(fa + ch.fromA, fa + ch.toA, fb + ch.fromB, fb + ch.toB));
@@ -117,8 +172,6 @@ export function lineThenWordDiff(a: string, b: string): readonly Change[] {
   }
   return out;
 }
-
-const DIFF_CONFIG = { ...LIMITS, override: lineThenWordDiff };
 
 const lineClass = {
   ins: Decoration.line({ class: 'jb-ins' }),
@@ -584,10 +637,13 @@ export class DiffViewer {
   render(o: DiffOptions): number {
     this.destroy();
     this.editable = !!o.editable;
+    const s = o.settings ?? {};
     const readOnly: Extension[] = [EditorState.readOnly.of(true), EditorView.editable.of(false)];
     const common: Extension[] = [
-      lineNumbers(),
+      s.lineNumbers === false ? [] : lineNumbers(),
       highlightSpecialChars(),
+      s.whitespace ? highlightWhitespace() : [],
+      s.wrap ? EditorView.lineWrapping : [],
       EditorState.tabSize.of(4),
       o.highlight,
       o.language ?? [],
@@ -595,8 +651,12 @@ export class DiffViewer {
     ];
     const working = o.editable ? editing(o.editable) : readOnly;
     const collapse = o.collapse ? { margin: 3, minSize: 4 } : undefined;
-    const diffConfig = DIFF_CONFIG;
-    const host = o.editable ? o.inclusion : undefined;
+    const policy = policyOf(s);
+    const diffConfig = { ...LIMITS, override: (a: string, b: string) => lineThenWordDiff(a, b, policy.ignore) };
+    // Highlight Lines only draws the blocks without their changed words: the blocks (and the checkboxes) stay.
+    if (policy.highlight === 'lines') common.push(EditorView.editorAttributes.of({ class: 'jb-hl-lines' }));
+    // Ignored whitespace makes other blocks than the ones the checkboxes were set on: none then.
+    const host = o.editable && policy.ignore === 'none' ? o.inclusion : undefined;
     let count: number;
     if (o.mode === 'split') {
       // The left side's text as MergeView splits it; the checkboxes need it before the view exists.

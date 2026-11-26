@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.24.0
+
+- The diff's **⚙**: **Ignore** whitespace (trimmed at the ends, everywhere, or also empty lines), **Highlight Words** or **Highlight Lines**, Show Whitespaces, Show Line Numbers, Use Soft Wraps; kept for each place on its own.
+- Log: the **Branch**, **User**, **Date** and **Paths** filters are drop-downs with a search, **Select…** (several branches or users, a period, files and folders) and **Recent**.
+- Log: **Graph Options**: By Commit Date (now the default, as in JetBrains IDEs) or Topologically, First Parent, No Merges.
+- Log: clicking a branch whose commit isn't loaded yet loads the log up to it; **Go To Hash/Branch/Tag** (⌘F) does the same. When the filters hide the commit, you can reset them.
+
 ## 0.23.0
 
 - **Git Branches** popup (the branch icon in the panel's title, the command palette, optionally the branch in the status bar: `jbCommitPanel.branchInStatusBar`): Update Project…, Commit…, Push…, New Branch…, Checkout Tag or Revision…; local and remote branches and tags, favorites first with ★ to toggle, ↑ ↓ for the commits to push and to pull; each branch with its actions.
