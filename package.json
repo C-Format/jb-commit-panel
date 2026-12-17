@@ -2,9 +2,13 @@
   "name": "jb-commit-panel",
   "displayName": "JB Commit Panel",
   "description": "JetBrains-style Git tool window: Local Changes with the diff in the panel, Commit Changes and Push Commits dialogs, Stash, and a Log with the commit graph, branches and filters.",
-  "version": "0.24.0",
+  "version": "0.24.1",
   "publisher": "DrFormat",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/C-Format/jb-commit-panel.git"
+  },
   "icon": "resources/icon.png",
   "galleryBanner": {
     "color": "#2B2D30",
@@ -463,7 +467,7 @@
     "preview": "esbuild test/preview.ts --bundle --platform=node --format=cjs --main-fields=module,main --alias:vscode=./test/vscode-stub.ts --outfile=out/preview.js --log-level=warning && node out/preview.js",
     "test:webview": "node esbuild.mjs && npm run preview -- out/preview > /dev/null && node test/webview.check.mjs out/preview",
     "test:vscode": "node esbuild.mjs && node test/vscode.run.mjs",
-    "package": "npm run typecheck && npm test && node esbuild.mjs --production && vsce package --no-dependencies --allow-missing-repository -o jb-commit-panel.vsix"
+    "package": "npm run typecheck && npm test && node esbuild.mjs --production && vsce package --no-dependencies -o jb-commit-panel.vsix"
   },
   "devDependencies": {
     "@codemirror/commands": "^6.11.1",

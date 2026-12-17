@@ -4,6 +4,8 @@ A JetBrains-style **Git** tool window for VS Code: **Local Changes** with the di
 
 ## Local Changes
 
+![Local Changes with a file list and inline diff](docs/screenshots/local-changes.png)
+
 - Changes, Unversioned Files and Merge Conflicts, with file icons from your icon theme and status colors, as a flat list or grouped by directory.
 - Diff preview next to the list: unified or side-by-side, unchanged fragments collapsed, changed words highlighted.
 - The diff's ⚙: **Ignore** (Do Not Ignore, Trim Whitespaces, Ignore Whitespaces, Ignore Whitespaces and Empty Lines), **Highlight Words** or **Highlight Lines**, Show Whitespaces, Show Line Numbers, Use Soft Wraps. Each place (Local Changes, the commit dialog, the diff window, …) keeps its own settings.
@@ -71,6 +73,8 @@ Prefer the commit form inside the panel? Turn on **Use non-modal commit interfac
 **Pull…** and **Merge…** (the panel's "…" menu, the command palette) open their dialogs: the branch, and the options of `git pull` and `git merge`: `--rebase`, `--ff-only`, `--no-ff`, `--squash`, `--no-commit` (and for a merge `--allow-unrelated-histories` and a commit message). Options that don't go together turn each other off. After a squash merge the commit dialog starts with the message git prepared.
 
 ## Log
+
+![Commit log with a branch tree, graph, and filters](docs/screenshots/log.png)
 
 - Branches on the left: HEAD (Current Branch), Local, Remote and Tags, with a "Branch or tag" search. Click a branch or a tag to jump to its commit (the log loads up to it if it's further down), double-click it to see only its history. Favorite branches have a ★ (master and main at first): mark and unmark them with ★ on the toolbar or in the context menu.
 - The commit graph with branch and tag labels, author and date. More history loads as you scroll.
@@ -163,6 +167,11 @@ On Windows and Linux use Ctrl instead of ⌘ and Alt instead of ⌥.
 ## Requirements
 
 VS Code 1.90 or newer and git. The dialogs and the diff window open above the window in VS Code versions with modal editors (the `workbench.editor.useModal` setting); otherwise they open as editor tabs. Push, fetch and pull go through VS Code's built-in Git extension, so they sign in the way VS Code does.
+
+## Related extensions
+
+- [JB Run Widget](https://marketplace.visualstudio.com/items?itemName=DrFormat.jb-run-widget) adds a run configuration selector and dedicated Run and Debug windows to VS Code.
+- [JB Dark](https://marketplace.visualstudio.com/items?itemName=DrFormat.pycharm-dark-theme) is a Darcula-inspired color and file icon theme for VS Code.
 
 ## License
 

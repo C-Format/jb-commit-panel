@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.24.1
+
+- Added a GitHub repository link to the Marketplace listing.
+- Added screenshots of Local Changes and the commit log, plus links to JB Run Widget and JB Dark.
+
 ## 0.24.0
 
 - The diff's **⚙**: **Ignore** whitespace (trimmed at the ends, everywhere, or also empty lines), **Highlight Words** or **Highlight Lines**, Show Whitespaces, Show Line Numbers, Use Soft Wraps; kept for each place on its own.
