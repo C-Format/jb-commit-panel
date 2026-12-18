@@ -694,6 +694,7 @@ body[data-view="dialog"] {
   font: inherit;
   cursor: pointer;
 }
+.tab[hidden] { display: none; }
 .tab:hover { color: var(--vscode-panelTitle-activeForeground, var(--vscode-foreground)); }
 .tab.on {
   color: var(--vscode-panelTitle-activeForeground, var(--vscode-foreground));

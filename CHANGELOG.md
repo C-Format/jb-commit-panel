@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.24.2
+
+- Hide the History tab and its close button when no file history is open.
+
 ## 0.24.1
 
 - Added a GitHub repository link to the Marketplace listing.

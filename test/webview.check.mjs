@@ -78,10 +78,12 @@ try {
     checks: document.querySelectorAll('#tree .check').length,
     formHidden: document.getElementById('commitForm').hidden,
     rows: document.querySelectorAll('#tree .row').length,
+    historyVisible: document.getElementById('tabHistory').checkVisibility({ visibilityProperty: true }),
   }))()`);
   check('panel: no checkboxes in modal mode', r.checks === 0, r);
   check('panel: commit form hidden', r.formHidden === true, r);
   check('panel: rows rendered', r.rows === 9, r);
+  check('history tab: hidden before opening file history', !r.historyVisible, r);
 
   r = await evaluate(`(async () => {
     const leaked = [];
@@ -1518,7 +1520,7 @@ try {
     const rows = () => [...list.querySelectorAll('.hist-row')];
     const tab = document.getElementById('tabHistory');
     const first = {
-      tab: !tab.hidden && tab.classList.contains('on'), label: document.getElementById('tabHistoryLabel').textContent,
+      tab: tab.checkVisibility({ visibilityProperty: true }) && tab.classList.contains('on'), label: document.getElementById('tabHistoryLabel').textContent,
       load: sent('fileHistoryLoad').at(-1)?.target, rows: rows().length, selected: rows().findIndex((e) => e.classList.contains('selected')),
       at: rows().map((e) => e.querySelector('.hist-at')?.textContent ?? ''),
       diff: sent('fileHistoryDiff').at(-1), details: document.getElementById('hsDetails').textContent,
@@ -1541,7 +1543,7 @@ try {
     const other = { label: document.getElementById('tabHistoryLabel').textContent, load: sent('fileHistoryLoad').at(-1)?.target, head: document.getElementById('hsHead').textContent };
     document.getElementById('tabHistoryClose').click();
     await wait(30);
-    const closed = { hidden: document.getElementById('tabHistory').hidden, log: document.getElementById('tabLog').classList.contains('on') };
+    const closed = { visible: tab.checkVisibility({ visibilityProperty: true }), log: document.getElementById('tabLog').classList.contains('on') };
     return { first, moved, enter, compare, f4, other, closed, hashes: HISTORY.map((c) => c.hash) };
   })()`);
   const HH = r.hashes;
@@ -1558,7 +1560,7 @@ try {
     && r.compare?.action === 'compareLocal' && r.f4?.path === 'backend/api/cameras.py', [r.enter, r.compare, r.f4]);
   check('history tab: Show History for Selection of another file takes the tab over', r.other.label === 'History: plan.py:3-7'
     && JSON.stringify(r.other.load) === '{"path":"packaging/plan.py","lines":[3,7]}' && r.other.head.includes('lines 3–7'), r.other);
-  check('history tab: × closes it, the Log takes its place', r.closed.hidden && r.closed.log, r.closed);
+  check('history tab: × hides it, the Log takes its place', !r.closed.visible && r.closed.log, r.closed);
 
   // ------------------------------------------------------------ a small form dialog (Unstash Changes)
   await open('form', 560, 270);
